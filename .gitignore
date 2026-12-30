@@ -1,0 +1,13 @@
+/target/
+/dist/
+*.exe
+*.pdb
+*.log
+*.old
+*.ini
+*.tmp
+*.bak
+/restore.txt
+/overview.png
+/keep-open.png
+/.vs/
