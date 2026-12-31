@@ -9,6 +9,39 @@ pub const PEACH: u32 = 0xffb18f;
 pub const LILAC: u32 = 0xb8a9ff;
 const ARGB: i32 = 0x26200a;
 pub struct Paint(pub *mut GpGraphics);
+
+pub struct Logo(*mut GpBitmap);
+
+impl Logo {
+    pub fn load() -> Self {
+        let mut bitmap = null_mut();
+        unsafe {
+            let icon = LoadImageW(
+                null_mut(),
+                wide(&sibling("dusk.ico").to_string_lossy()).as_ptr(),
+                IMAGE_ICON,
+                64,
+                64,
+                LR_LOADFROMFILE,
+            );
+            if !icon.is_null() {
+                GdipCreateBitmapFromHICON(icon, &mut bitmap);
+                DestroyIcon(icon);
+            }
+        }
+        Self(bitmap)
+    }
+}
+
+impl Drop for Logo {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                GdipDisposeImage(self.0.cast());
+            }
+        }
+    }
+}
 unsafe fn brush(c: u32) -> *mut GpBrush {
     let mut b = null_mut();
     GdipCreateSolidFill(0xff000000 | c, &mut b);
@@ -174,11 +207,14 @@ impl Paint {
             if on { 0x351e1b } else { INK },
         );
     }
-    pub fn logo(&self, x: f32, y: f32) {
-        self.dot(x, y, 10., PEACH);
-        self.rect(x - 12., y, 24., 12., 0., BG);
-        for (dy, w, c) in [(1., 26., PEACH), (5., 19., 0xf4848c), (9., 11., 0xb78eda)] {
-            self.rect(x - w / 2., y + dy, w, 2., 1., c)
+    pub fn logo(&self, logo: &Logo, x: f32, y: f32) {
+        if logo.0.is_null() {
+            self.icon("\u{e708}", x, y, 24., PEACH);
+        } else {
+            unsafe {
+                GdipSetInterpolationMode(self.0, InterpolationModeHighQualityBicubic);
+                GdipDrawImageRect(self.0, logo.0.cast(), x - 16., y - 16., 32., 32.);
+            }
         }
     }
 }

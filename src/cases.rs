@@ -7,6 +7,22 @@ use std::{
     time::{Duration, Instant},
 };
 #[test]
+fn desktop_scope_is_opt_in_and_respects_exclusions() {
+    let libraries = Libraries::empty();
+    let editor = r"c:\apps\editor.exe";
+    let games_only = Settings::default();
+    assert!(!eligible(&games_only, &libraries, editor));
+
+    let mut apps = Settings::parse("close_apps=1");
+    assert!(eligible(&apps, &libraries, editor));
+    assert!(!eligible(&apps, &libraries, r"c:\apps\steam.exe"));
+    assert!(!eligible(&apps, &libraries, r"c:\apps\qbittorrent.exe"));
+    assert!(!eligible(&apps, &libraries, r"c:\windows\explorer.exe"));
+    apps.extra.push("editor.exe".into());
+    assert!(!eligible(&apps, &libraries, editor));
+}
+
+#[test]
 fn protected() {
     let cfg = Settings::parse("keep=DownLoader.exe");
     assert!(cfg.keeps(r"c:\bin\downloader.exe"));

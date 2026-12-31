@@ -1,5 +1,5 @@
 use super::*;
-use libraries::Libraries;
+use libraries::{is_helper, Libraries};
 use std::collections::HashMap;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 struct Handle(HANDLE);
@@ -95,10 +95,7 @@ unsafe fn find(cfg: &Settings, libraries: &Libraries) -> Vec<Target> {
         let Some((handle, file)) = inspect(pid) else {
             continue;
         };
-        if cfg.keeps(&file) {
-            continue;
-        }
-        if libraries.source(&file).is_none() {
+        if !eligible(cfg, libraries, &file) {
             continue;
         }
         let list: Vec<HWND> = list.into_iter().filter(|x| x.1).map(|x| x.0).collect();
@@ -114,11 +111,20 @@ unsafe fn find(cfg: &Settings, libraries: &Libraries) -> Vec<Target> {
     out
 }
 
-pub fn close_games(cfg: &Settings, input: &mut Input) {
+fn eligible(cfg: &Settings, libraries: &Libraries, file: &str) -> bool {
+    !cfg.keeps(file) && !is_helper(file) && (cfg.close_apps || libraries.source(file).is_some())
+}
+
+pub fn request_idle_exit(cfg: &Settings, input: &mut Input) {
     if !cfg.enabled || !cfg.onboarded || !input.still() {
         return;
     }
-    request_games(cfg, input, &Libraries::load());
+    let libraries = if cfg.close_apps {
+        Libraries::empty()
+    } else {
+        Libraries::load()
+    };
+    request_games(cfg, input, &libraries);
 }
 
 fn request_games(cfg: &Settings, input: &mut Input, libraries: &Libraries) {

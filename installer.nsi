@@ -52,7 +52,7 @@ Function .onInit
   ${EndIf}
   !insertmacro CheckRunning
   IfFileExists "$SMSTARTUP\dusk-idle.lnk" 0 +2
-    SectionSetFlags 1 1
+    SectionSetFlags 2 1
 FunctionEnd
 Function un.onInit
   !insertmacro CheckRunning
@@ -79,11 +79,18 @@ Section "dusk and Start menu shortcut" Core
   WriteRegDWORD HKCU "${APPKEY}" "NoRepair" 1
   Delete "$SMSTARTUP\dusk-idle.lnk"
 SectionEnd
+Section /o "Install the efficient idle power plan" IdlePlan
+  ExecWait '"$INSTDIR\dusk-ui.exe" --install-idle-plan' $0
+  ${If} $0 != 0
+    MessageBox MB_OK|MB_ICONINFORMATION "Windows did not install the idle plan. You can try again in Settings." /SD IDOK
+  ${EndIf}
+SectionEnd
 Section /o "Start in the tray when I sign in" AutoRun
   CreateShortCut "$SMSTARTUP\dusk-idle.lnk" "$INSTDIR\dusk.exe" "--tray" "$INSTDIR\dusk.ico"
 SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${Core} "Install the app, tray helper, and uninstaller for your account."
+  !insertmacro MUI_DESCRIPTION_TEXT ${IdlePlan} "Add an optional AC power plan for the idle period. Your usual plan stays active until you step away."
   !insertmacro MUI_DESCRIPTION_TEXT ${AutoRun} "Launch dusk in the background when you sign into Windows."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 Section "Uninstall"

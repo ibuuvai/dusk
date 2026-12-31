@@ -22,9 +22,12 @@ use windows_sys::{
         UI::{Controls::Dialogs::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
+mod choice;
 mod draw;
+mod idle_plan;
 mod settings;
 mod view;
+use choice::{Choices, Item, Value};
 use draw::*;
 use settings::*;
 
@@ -44,9 +47,12 @@ enum Action {
     SetDelay,
     SetPlan,
     StayAwake,
-    RestartTimer,
-    AddGame,
-    RemoveGame(usize),
+    SetScope,
+    InstallPlan,
+    Pick(usize),
+    DismissChoices,
+    AddApp,
+    RemoveApp(usize),
     PreviousPage,
     NextPage,
     FinishPaused,
@@ -54,7 +60,7 @@ enum Action {
 }
 use Action::*;
 
-const GAMES_PER_PAGE: usize = 6;
+const APPS_PER_PAGE: usize = 6;
 const W: f32 = 648.;
 const H: f32 = 486.;
 const HEADER: f32 = 52.;
@@ -69,6 +75,8 @@ fn agent() -> HWND {
 }
 struct Screen {
     tab: Tab,
+    choice: Option<Choices>,
+    logo: Logo,
     page: usize,
     hits: Vec<(Action, f32, f32, f32, f32)>,
     hover: Action,
@@ -85,6 +93,8 @@ impl Screen {
     fn new(k: f32, cfg: Settings) -> Self {
         Self {
             tab: Tab::Exclusions,
+            choice: None,
+            logo: Logo::load(),
             page: 0,
             hits: vec![],
             hover: NoAction,
@@ -103,6 +113,9 @@ impl Screen {
         self.hover == id
     }
     fn get(&self, x: f32, y: f32) -> Action {
+        if let Some(menu) = &self.choice {
+            return menu.at(x, y).map_or(DismissChoices, Pick);
+        }
         self.hits
             .iter()
             .find(|i| x >= i.1 && y >= i.2 && x < i.1 + i.3 && y < i.2 + i.4)
@@ -148,71 +161,87 @@ impl Screen {
         DeleteDC(back);
         EndPaint(hw, &ps);
     }
-    unsafe fn choose(&self, hw: HWND, items: &[String], selected: Option<usize>) -> Option<usize> {
-        if items.is_empty() {
-            return None;
-        }
-        let m = CreatePopupMenu();
-        for (i, s) in items.iter().enumerate() {
-            AppendMenuW(
-                m,
-                MF_STRING | if selected == Some(i) { MF_CHECKED } else { 0 },
-                i + 1,
-                wide(&s.replace('&', "&&")).as_ptr(),
-            );
-        }
-        let mut p: POINT = zeroed();
-        GetCursorPos(&mut p);
-        let anchor = if self.keyboard {
-            self.focus
-        } else {
-            self.hover
-        };
-        if let Some(&(_, x, y, w, h)) = self.hits.iter().find(|hit| hit.0 == anchor) {
-            p.x = ((x + w) * self.scale) as i32;
-            p.y = ((y + h + 3.) * self.scale) as i32;
-            ClientToScreen(hw, &mut p);
-        }
-        let n = TrackPopupMenu(m, TPM_RIGHTALIGN | TPM_RETURNCMD, p.x, p.y, 0, hw, null());
-        DestroyMenu(m);
-        if n > 0 {
-            Some(n as usize - 1)
-        } else {
-            None
+    fn choose(&mut self, id: Action, items: Vec<Item>, selected: Option<usize>, width: f32) {
+        if let Some(&(_, x, y, w, h)) = self.hits.iter().find(|hit| hit.0 == id) {
+            self.choice = Some(Choices::new(items, selected, (x, y, w, h), width));
         }
     }
-    unsafe fn add_game(&mut self, hw: HWND) -> bool {
+
+    unsafe fn add_app(&mut self, hw: HWND) {
         let mut names: Vec<_> = candidates()
             .into_iter()
-            .map(|p| p.rsplit('\\').next().unwrap_or("").to_lowercase())
+            .map(|path| path.rsplit('\\').next().unwrap_or("").to_lowercase())
             .filter(|name| !self.cfg.extra.contains(name))
             .collect();
         names.sort();
         names.dedup();
-        names.insert(0, "Browse for a game (.exe)…".to_owned());
-        let Some(i) = self.choose(hw, &names, None) else {
-            return false;
-        };
-        let name = if i == 0 {
-            match browse_game(hw) {
-                Ok(Some(name)) => name,
-                Ok(None) => return false,
-                Err(message) => {
-                    self.note(message);
-                    return false;
+        if names.is_empty() {
+            let previous = self.cfg.clone();
+            if let Some(name) = self.browse(hw) {
+                if self.exclude(name) && self.cfg.onboarded {
+                    self.save(previous, AddApp);
                 }
             }
-        } else {
-            names.swap_remove(i)
-        };
+            return;
+        }
+        let items = std::iter::once(Item::new("Browse for an app (.exe)…", Value::Browse))
+            .chain(
+                names
+                    .into_iter()
+                    .map(|name| Item::new(name.clone(), Value::Exclude(name))),
+            )
+            .collect();
+        self.choose(AddApp, items, None, 246.);
+    }
+
+    unsafe fn browse(&mut self, hw: HWND) -> Option<String> {
+        match browse_app(hw) {
+            Ok(name) => name,
+            Err(message) => {
+                self.note(message);
+                None
+            }
+        }
+    }
+
+    fn exclude(&mut self, name: String) -> bool {
         if self.cfg.extra.contains(&name) {
-            self.note("This game is already excluded");
+            self.note("This app is already excluded.");
             return false;
         }
         self.cfg.extra.sort();
-        let index = self.cfg.extra.partition_point(|game| game < &name);
+        let index = self.cfg.extra.partition_point(|app| app < &name);
         self.cfg.extra.insert(index, name);
-        self.page = index / GAMES_PER_PAGE;
+        self.page = index / APPS_PER_PAGE;
+        true
+    }
+
+    fn install_plan(&mut self) -> bool {
+        if let Err(error) = idle_plan::install() {
+            self.note(&error);
+            return false;
+        }
+        self.cfg.idle = idle_plan::ID.into();
+        self.options = plans();
+        true
+    }
+
+    unsafe fn apply_choice(&mut self, hw: HWND, value: Value) -> bool {
+        match value {
+            Value::Delay(minutes) => self.cfg.minutes = minutes,
+            Value::Plan(id) => self.cfg.idle = id,
+            Value::InstallPlan => return self.install_plan(),
+            Value::Scope(apps) => {
+                if apps && !self.cfg.close_apps
+                    && MessageBoxW(hw, w!("Apps outside your keep-open list can close when the timer ends. Save your work before stepping away."),
+                        w!("Close apps and games while idle?"), MB_OKCANCEL | MB_ICONINFORMATION) != IDOK {
+                    return false;
+                }
+                self.cfg.close_apps = apps;
+            }
+            Value::Browse => return self.browse(hw).is_some_and(|name| self.exclude(name)),
+            Value::Exclude(name) => return self.exclude(name),
+        }
         true
     }
 
@@ -246,7 +275,7 @@ impl Screen {
         } else if PostMessageW(helper, RELOAD, 0, 0) == 0 {
             self.note("Settings saved. Restart dusk to apply them.");
         } else if !previous.onboarded {
-            self.note("Reopen dusk from the sunset icon in your system tray.");
+            self.note("Reopen the panel from the crescent icon in your system tray.");
         } else {
             self.note("Settings saved");
         }
@@ -275,52 +304,62 @@ impl Screen {
                 changed = true
             }
             SetDelay => {
-                let options: Vec<_> = TIMES.iter().map(|m| format!("{m} min")).collect();
-                if let Some(i) = self.choose(
-                    hw,
-                    &options,
-                    TIMES.iter().position(|m| *m == self.cfg.minutes),
-                ) {
-                    self.cfg.minutes = TIMES[i];
-                    changed = true
-                }
+                let items = TIMES
+                    .iter()
+                    .map(|&m| Item::new(format!("{m} minutes"), Value::Delay(m)))
+                    .collect();
+                self.choose(
+                    SetDelay,
+                    items,
+                    TIMES.iter().position(|&m| m == self.cfg.minutes),
+                    140.,
+                );
             }
             SetPlan => {
                 self.options = plans();
-                let mut options = vec!["Keep current power plan".to_string()];
-                options.extend(self.options.iter().map(|t| t.1.clone()));
-                if let Some(i) = self.choose(
-                    hw,
-                    &options,
-                    Some(
-                        self.options
-                            .iter()
-                            .position(|t| t.0 == self.cfg.idle)
-                            .map_or(0, |i| i + 1),
-                    ),
-                ) {
-                    self.cfg.idle = if i == 0 {
-                        String::new()
-                    } else {
-                        self.options[i - 1].0.clone()
-                    };
-                    changed = true
+                let installed = self.options.iter().any(|(id, _)| id == idle_plan::ID);
+                let mut items = vec![Item::new(
+                    "Keep current power plan",
+                    Value::Plan(String::new()),
+                )];
+                for (id, name) in &self.options {
+                    items.push(Item::new(name.clone(), Value::Plan(id.clone())));
                 }
+                if !installed {
+                    items.push(Item::new(
+                        "Install efficient idle plan…",
+                        Value::InstallPlan,
+                    ));
+                }
+                let selected = items.iter().position(
+                    |item| matches!(&item.value, Value::Plan(id) if id == &self.cfg.idle),
+                );
+                self.choose(SetPlan, items, selected, 218.);
             }
+            SetScope => self.choose(
+                SetScope,
+                vec![
+                    Item::new("Games only", Value::Scope(false)),
+                    Item::new("Apps and games", Value::Scope(true)),
+                ],
+                Some(usize::from(self.cfg.close_apps)),
+                164.,
+            ),
+            InstallPlan => changed = self.install_plan(),
             StayAwake => {
                 self.cfg.stay_awake = !self.cfg.stay_awake;
-                changed = true
+                changed = true;
             }
-            RestartTimer => {
-                let a = agent();
-                if !a.is_null() && PostMessageW(a, RESET, 0, 0) != 0 {
-                    self.note("Idle timer restarted")
-                } else {
-                    self.note("Start dusk to reset the timer")
+            Pick(index) => {
+                if let Some(choices) = self.choice.take() {
+                    if let Some(item) = choices.items.get(index) {
+                        changed = self.apply_choice(hw, item.value.clone());
+                    }
                 }
             }
-            AddGame => changed = self.add_game(hw),
-            RemoveGame(index) if index < self.cfg.extra.len() => {
+            DismissChoices => self.choice = None,
+            AddApp => self.add_app(hw),
+            RemoveApp(index) if index < self.cfg.extra.len() => {
                 self.cfg.extra.remove(index);
                 changed = true;
             }
@@ -344,7 +383,7 @@ impl Screen {
         }
         if self.tab != previous_tab
             || finishing
-            || matches!(id, PreviousPage | NextPage | RemoveGame(_))
+            || matches!(id, PreviousPage | NextPage | RemoveApp(_))
         {
             self.focus = NoAction;
             self.keyboard = false;
@@ -353,13 +392,13 @@ impl Screen {
         InvalidateRect(hw, null(), 0);
     }
 }
-unsafe fn browse_game(hw: HWND) -> Result<Option<String>, &'static str> {
+unsafe fn browse_app(hw: HWND) -> Result<Option<String>, &'static str> {
     let mut path = vec![0_u16; 32768];
     let mut dialog: OPENFILENAMEW = zeroed();
     dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
     dialog.hwndOwner = hw;
-    dialog.lpstrTitle = w!("Choose the game's .exe file");
-    dialog.lpstrFilter = w!("Game programs (*.exe)\0*.exe\0");
+    dialog.lpstrTitle = w!("Choose an app’s .exe file");
+    dialog.lpstrFilter = w!("App executables (*.exe)\0*.exe\0");
     dialog.lpstrFile = path.as_mut_ptr();
     dialog.nMaxFile = path.len() as u32;
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
@@ -374,7 +413,7 @@ unsafe fn browse_game(hw: HWND) -> Result<Option<String>, &'static str> {
     let chosen = String::from_utf16_lossy(&path[..len]).to_lowercase();
     let name = chosen.rsplit('\\').next().unwrap_or("");
     if name.len() >= 260 || !name.ends_with(".exe") {
-        return Err("Choose a game program ending in .exe.");
+        return Err("Choose an executable ending in .exe.");
     }
     if protected(&chosen) {
         return Err("This program is already protected.");
@@ -431,6 +470,14 @@ unsafe extern "system" fn wnd(hw: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT
     DefWindowProcW(hw, m, a, b)
 }
 fn main() {
+    if env::args().nth(1).as_deref() == Some("--install-idle-plan") {
+        let result = idle_plan::install().and_then(|()| {
+            let mut settings = Settings::load();
+            settings.idle = idle_plan::ID.into();
+            settings.save().map_err(|error| error.to_string())
+        });
+        std::process::exit(i32::from(result.is_err()));
+    }
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let cls = w!("DuskIdlePanel");
@@ -482,6 +529,20 @@ fn main() {
                 s.tab = tab;
                 draw::snapshot(&mut s, name, 1.5);
             }
+            s.tab = Tab::Preferences;
+            // Render the settings page once to populate its anchor geometry.
+            draw::snapshot(&mut s, "settings.png", 1.5);
+            s.choose(
+                SetDelay,
+                TIMES
+                    .iter()
+                    .map(|&m| Item::new(format!("{m} minutes"), Value::Delay(m)))
+                    .collect(),
+                Some(4),
+                140.,
+            );
+            draw::snapshot(&mut s, "dropdown.png", 1.5);
+            drop(s);
             GdiplusShutdown(token);
             return;
         }
@@ -540,7 +601,11 @@ fn main() {
                     let id = s.get(x, y);
                     SetCursor(LoadCursorW(
                         null_mut(),
-                        if id != NoAction { IDC_HAND } else { IDC_ARROW },
+                        if matches!(id, NoAction | DismissChoices) {
+                            IDC_ARROW
+                        } else {
+                            IDC_HAND
+                        },
                     ));
                     if id != s.hover || s.keyboard {
                         s.hover = id;
@@ -560,6 +625,52 @@ fn main() {
                         s.action(hw, pressed);
                     }
                     pressed = NoAction;
+                }
+                WM_MOUSEWHEEL if s.choice.is_some() => {
+                    if let Some(choices) = &mut s.choice {
+                        let wheel = (msg.wParam >> 16) as i16;
+                        if wheel != 0 {
+                            choices.follow(if wheel > 0 { -2 } else { 2 });
+                            s.hover = NoAction;
+                            s.keyboard = true;
+                            InvalidateRect(hw, null(), 0);
+                        }
+                    }
+                }
+                WM_CHAR if s.choice.is_some() => {
+                    if let (Some(choices), Some(letter)) =
+                        (&mut s.choice, char::from_u32(msg.wParam as u32))
+                    {
+                        if letter.is_alphanumeric() {
+                            choices.search(letter);
+                            s.hover = NoAction;
+                            s.keyboard = true;
+                            InvalidateRect(hw, null(), 0);
+                        }
+                    }
+                }
+                WM_KEYDOWN if s.choice.is_some() => {
+                    let key = msg.wParam as u16;
+                    s.keyboard = true;
+                    s.hover = NoAction;
+                    let choice = s.choice.as_mut().unwrap();
+                    match key {
+                        VK_ESCAPE | VK_TAB => s.choice = None,
+                        VK_UP => choice.follow(-1),
+                        VK_DOWN => choice.follow(1),
+                        VK_PRIOR => choice.follow(-7),
+                        VK_NEXT => choice.follow(7),
+                        VK_HOME => choice.jump(false),
+                        VK_END => choice.jump(true),
+                        VK_RETURN | VK_SPACE => {
+                            let index = choice.cursor;
+                            s.action(hw, Pick(index));
+                        }
+                        _ => {
+                            TranslateMessage(&msg);
+                        }
+                    }
+                    InvalidateRect(hw, null(), 0);
                 }
                 WM_KEYDOWN => match msg.wParam as u16 {
                     VK_ESCAPE => {
@@ -599,6 +710,7 @@ fn main() {
                 }
             }
         }
+        drop(s);
         GdiplusShutdown(token);
     }
 }

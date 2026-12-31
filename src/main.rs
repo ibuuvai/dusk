@@ -25,7 +25,7 @@ mod settings;
 mod targets;
 
 use input::{enter, limit, restore, wake_request, Input, LIMIT};
-use settings::{Settings, RELOAD, RESET};
+use settings::{Settings, RELOAD};
 
 const TRAY_EVENT: u32 = WM_APP + 5;
 const OPEN_PANEL: u32 = WM_APP + 6;
@@ -85,7 +85,7 @@ unsafe extern "system" fn wnd(
             let _ = restore();
             QUIT
         }
-        RELOAD | RESET => message,
+        RELOAD => message,
         received if received == TASKBAR_CREATED.load(Ordering::Relaxed) && received != 0 => {
             ADD_TRAY
         }
@@ -177,7 +177,7 @@ impl App {
         write_wide(&mut icon.szInfoTitle, "dusk in one minute");
         write_wide(
             &mut icon.szInfo,
-            "Save your game. Use your mouse, keyboard or controller to keep playing.",
+            "Save your work. Use your mouse, keyboard or controller to reset the timer.",
         );
         Shell_NotifyIconW(NIM_MODIFY, &icon);
     }
@@ -207,7 +207,7 @@ impl App {
             if self.input.still() {
                 let _ = enter(&self.config.idle);
                 self.idle = true;
-                targets::close_games(&self.config, &mut self.input);
+                targets::request_idle_exit(&self.config, &mut self.input);
             }
         } else if elapsed >= threshold - WARNING_MS && !self.warned {
             self.warned = true;
@@ -225,16 +225,14 @@ impl App {
     unsafe fn menu(&mut self) -> bool {
         const OPEN: usize = 1;
         const PAUSE: usize = 2;
-        const TIMER: usize = 3;
         const EXIT: usize = 4;
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return false;
         }
-        AppendMenuW(menu, MF_STRING, OPEN, w!("Open dusk"));
+        AppendMenuW(menu, MF_STRING, OPEN, w!("Open settings"));
         if self.enabled() {
             AppendMenuW(menu, MF_STRING, PAUSE, w!("Pause dusk"));
-            AppendMenuW(menu, MF_STRING, TIMER, w!("Restart idle timer"));
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, EXIT, w!("Exit dusk"));
@@ -261,7 +259,6 @@ impl App {
                     self.reload();
                 }
             }
-            TIMER => self.reset(),
             EXIT => return true,
             _ => {}
         }
@@ -355,7 +352,6 @@ unsafe fn run(show_panel: bool) {
             match message.message {
                 WM_TIMER => app.tick(),
                 RELOAD => app.reload(),
-                RESET => app.reset(),
                 OPEN_PANEL => open_panel(),
                 ADD_TRAY => app.tray(NIM_ADD),
                 // Legacy notifications may also arrive as posted messages.

@@ -9,8 +9,6 @@ use windows_sys::{
     Win32::{Foundation::LocalFree, Storage::FileSystem::*, System::Power::*},
 };
 pub const RELOAD: u32 = 0x8050;
-#[allow(dead_code)]
-pub const RESET: u32 = 0x8054;
 pub const TIMES: [u32; 7] = [5, 10, 15, 20, 30, 45, 60];
 pub fn protected(path: &str) -> bool {
     let name = path.rsplit('\\').next().unwrap_or("");
@@ -129,6 +127,7 @@ pub struct Settings {
     pub minutes: u32,
     pub onboarded: bool,
     pub stay_awake: bool,
+    pub close_apps: bool,
     pub idle: String,
     pub extra: Vec<String>,
 }
@@ -139,6 +138,7 @@ impl Default for Settings {
             minutes: 30,
             onboarded: false,
             stay_awake: false,
+            close_apps: false,
             idle: String::new(),
             extra: vec![],
         }
@@ -165,6 +165,7 @@ impl Settings {
                 "minutes" => c.minutes = v.parse().ok().filter(|m| TIMES.contains(m)).unwrap_or(30),
                 "onboarded" => c.onboarded = b,
                 "stay_awake" => c.stay_awake = b,
+                "close_apps" => c.close_apps = b,
                 "idle" if parse_id(v).is_some() => c.idle = v.into(),
                 "keep" if !v.is_empty() && v.len() < 260 && !v.contains(['\\', '/']) => {
                     let n = v.to_lowercase();
@@ -185,11 +186,12 @@ impl Settings {
         fs::create_dir_all(&h)?;
         let tmp = h.join(format!("dusk-{}.tmp", std::process::id()));
         let mut data = format!(
-            "enabled={}\nminutes={}\nonboarded={}\nstay_awake={}\nidle={}\n",
+            "enabled={}\nminutes={}\nonboarded={}\nstay_awake={}\nclose_apps={}\nidle={}\n",
             self.enabled as u8,
             self.minutes,
             self.onboarded as u8,
             self.stay_awake as u8,
+            self.close_apps as u8,
             self.idle
         );
         for n in &self.extra {

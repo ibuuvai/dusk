@@ -53,6 +53,12 @@ fn text_paths(dir: &Path, matches: impl Fn(&str) -> bool) -> impl Iterator<Item 
 }
 
 impl Libraries {
+    pub fn empty() -> Self {
+        Self {
+            locations: Vec::new(),
+        }
+    }
+
     #[cfg(test)]
     pub fn fixture(path: &Path) -> Self {
         Self {
@@ -60,9 +66,7 @@ impl Libraries {
         }
     }
     pub fn load() -> Self {
-        let mut libraries = Self {
-            locations: Vec::new(),
-        };
+        let mut libraries = Self::empty();
         if let Some(data) = env::var_os("ProgramData").map(PathBuf::from) {
             let epic = data
                 .join("Epic")
@@ -287,7 +291,7 @@ fn is_steam_game(folder: &Path) -> bool {
     })
 }
 
-fn is_helper(file: &str) -> bool {
+pub fn is_helper(file: &str) -> bool {
     let name = file.rsplit('\\').next().unwrap_or("");
     matches!(
         name,
