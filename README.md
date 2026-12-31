@@ -1,6 +1,6 @@
 # dusk
 
-A minimal, native Rust tray utility for Windows. When you step away, dusk asks open apps to close cleanly and optionally switches to a lower-power plan—leaving only the apps you choose to keep open.
+A minimal, native Rust tray utility for people who leave their PC on. Designed for lower power consumption and cooler temperatures—when you step away, dusk closes open apps cleanly and optionally switches to an efficient idle power plan, keeping only the apps you choose open.
 
 No Electron. No WebView2. No telemetry. No logging. No bloat. Free and open source.
 
@@ -10,11 +10,18 @@ No Electron. No WebView2. No telemetry. No logging. No bloat. Free and open sour
   <img src="docs/keep-open.png" width="620" alt="Apps to keep open with real application icons">
 </p>
 
+## Built for always-on PCs
+
+If you rarely shut your PC down, leaving a game on a pause screen or heavy desktop apps open overnight wastes power and keeps your GPU and CPU running hot. dusk keeps your machine cool and quiet automatically:
+
+- **Walk away without worrying:** finish playing, head to bed, or let kids walk away from a couch PC. Once keyboard, mouse, and controller input stop, dusk closes everything left open except the apps you chose to keep—like Steam or Epic downloading games in the background while you sleep.
+- **Keep AI tools ready at lower power:** add your AI app or coding agent to **Apps to keep open** and enable **Efficient idle** + **Prevent automatic sleep**. While you're away, forgotten apps close, displays sleep after 1 minute, and the CPU drops boost clocks to stay cool and low-wattage while still keeping 100% max state available for background work. The moment you move your mouse, type, or pick up a controller, your normal full-power plan returns immediately.
+
 ## Why dusk
 
-- **Does one thing well:** watches keyboard, mouse, and controller input (Xbox, PlayStation, Switch, and HID gamepads), warns you one minute before idle, sends a normal close request to open apps, and optionally switches Windows power plans.
+- **Does one thing well:** tracks keyboard, mouse, and controller activity (Xbox, PlayStation, Switch, and HID gamepads), warns you one minute before idle, sends a normal close request to open apps, and optionally switches Windows power plans.
 - **Fast and tiny:** pure Rust + Win32. The background tray process (`dusk.exe`) is ~400 KB and stays out of your way.
-- **All launchers supported:** discovers installed apps and games across Windows, Steam, Riot, Epic Games, Battle.net, EA App, Ubisoft Connect, GOG, Xbox, and Rockstar—with real icons right inside **Add app**. Want a launcher like Steam or Epic to stay open for an overnight download? Add it to **Apps to keep open** in one click.
+- **All launchers supported:** discovers installed apps and games across Windows, Steam, Riot, Epic Games, Battle.net, EA App, Ubisoft Connect, GOG, Xbox, and Rockstar—with real icons right inside **Add app**. Add any app or launcher you want kept open in one click.
 - **Private by design:** runs 100% locally. No network requests, no telemetry, no analytics, no activity logs, no keystroke recording, no background monitoring.
 
 ## Install or run portable
@@ -31,9 +38,9 @@ Unsigned beta builds may trigger a Windows SmartScreen warning. Verify your down
 ## Quick setup
 
 1. Pick your **Idle delay** (`5` to `60` minutes). Keyboard, mouse, and controller input reset the timer automatically.
-2. Choose an **Idle power plan**, or keep your current Windows plan.
-3. Turn on **Prevent automatic sleep** if you want Windows to stay awake while enabled (for example, while an excluded launcher finishes a download).
-4. Click **Add app** to pick any running or installed app—including launchers like Steam or Epic—that you want kept open. Search by name, `.exe`, or launcher, or browse for any `.exe`.
+2. Choose an **Idle power plan**, or install **Efficient idle** for lower idle power and temperatures.
+3. Turn on **Prevent automatic sleep** if you want Windows to stay awake for overnight downloads or background AI tasks.
+4. Click **Add app** to pick any running or installed app—such as Steam, a downloader, or an AI client—that you want kept open. Search by name, `.exe`, or launcher, or browse for any `.exe`.
 5. Click **Enable** or **Finish paused**. Closing the window leaves dusk in the system tray—click the crescent icon to reopen it, or right-click to pause, resume, or exit.
 
 <p align="center">
@@ -65,11 +72,11 @@ dusk reads local install metadata (no accounts or network calls) to surface your
 
 </details>
 
-## Power while you're away
+## Power and temperature while you're away
 
 Leave **Idle power plan** on **Keep current power plan**, choose any existing Windows plan, or install **Efficient idle** from **Settings → Install idle plan**.
 
-**Efficient idle** is a separate Windows power plan—your usual plan stays untouched. dusk switches to it when idle and switches back as soon as you return. If you manually change plans while away, dusk respects your choice.
+**Efficient idle** is a separate Windows power plan—your usual plan stays untouched. dusk switches to it when idle and switches back as soon as you return. If you manually change plans while away, dusk respects your choice. dusk never touches GPU clocks, voltage limits, or driver settings—closing idle 3D apps lets your GPU drop to its natural idle state on NVIDIA, AMD, and Intel alike.
 
 <details>
 <summary>What Efficient idle configures</summary>
@@ -85,7 +92,7 @@ dusk duplicates Windows Balanced (or your active plan if Balanced is missing) an
 | [Energy preference](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/options-for-perf-state-engine-perfenergypreference) | 100 (efficiency bias on supported CPUs) |
 | [Processor boost](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/options-for-perf-state-engine-perfboostmode) | Disabled where supported |
 
-A 1% minimum processor state lets the CPU idle down without capping maximum performance—active downloads and updates can still use full CPU speed.
+A 1% minimum processor state with boost disabled keeps idle wattage and CPU temperatures down without capping maximum state—background downloads and excluded AI tools keep running smoothly without thermal spikes, and full turbo boost returns the moment you come back.
 
 </details>
 
