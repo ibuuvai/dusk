@@ -1,6 +1,6 @@
 # dusk
 
-A minimal, native Rust tray utility for Windows. When you step away, dusk asks open apps to close cleanly and optionally switches to a lower-power plan—while keeping your game launchers and chosen apps running.
+A minimal, native Rust tray utility for Windows. When you step away, dusk asks open apps to close cleanly and optionally switches to a lower-power plan—leaving only the apps you choose to keep open.
 
 No Electron. No WebView2. No telemetry. No logging. No bloat. Free and open source.
 
@@ -14,7 +14,7 @@ No Electron. No WebView2. No telemetry. No logging. No bloat. Free and open sour
 
 - **Does one thing well:** watches keyboard, mouse, and controller input (Xbox, PlayStation, Switch, and HID gamepads), warns you one minute before idle, sends a normal close request to open apps, and optionally switches Windows power plans.
 - **Fast and tiny:** pure Rust + Win32. The background tray process (`dusk.exe`) is ~400 KB and stays out of your way.
-- **All major launchers supported:** game launchers stay open automatically so overnight downloads and updates finish uninterrupted, and installed apps and launcher titles appear right inside **Add app** with their real icons.
+- **All launchers supported:** discovers installed apps and games across Windows, Steam, Riot, Epic Games, Battle.net, EA App, Ubisoft Connect, GOG, Xbox, and Rockstar—with real icons right inside **Add app**. Want a launcher like Steam or Epic to stay open for an overnight download? Add it to **Apps to keep open** in one click.
 - **Private by design:** runs 100% locally. No network requests, no telemetry, no analytics, no activity logs, no keystroke recording, no background monitoring.
 
 ## Install or run portable
@@ -32,8 +32,8 @@ Unsigned beta builds may trigger a Windows SmartScreen warning. Verify your down
 
 1. Pick your **Idle delay** (`5` to `60` minutes). Keyboard, mouse, and controller input reset the timer automatically.
 2. Choose an **Idle power plan**, or keep your current Windows plan.
-3. Turn on **Prevent automatic sleep** if you want Windows to stay awake for overnight downloads.
-4. Click **Add app** to pick any running or installed app you want to keep open (search by name, `.exe`, or launcher, or browse for any `.exe`).
+3. Turn on **Prevent automatic sleep** if you want Windows to stay awake while enabled (for example, while an excluded launcher finishes a download).
+4. Click **Add app** to pick any running or installed app—including launchers like Steam or Epic—that you want kept open. Search by name, `.exe`, or launcher, or browse for any `.exe`.
 5. Click **Enable** or **Finish paused**. Closing the window leaves dusk in the system tray—click the crescent icon to reopen it, or right-click to pause, resume, or exit.
 
 <p align="center">
@@ -47,24 +47,21 @@ Unsigned beta builds may trigger a Windows SmartScreen warning. Verify your down
 
 When the idle timer expires, dusk sends a standard [Windows close request (`WM_CLOSE`)](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close)—the same as clicking **×**. Apps can save, prompt, or ignore it. dusk never kills or force-terminates processes.
 
-dusk automatically skips:
-- Everything on your **Apps to keep open** list (matched by `.exe` name)
-- Protected Windows system components
-- Game launchers, overlays, and anti-cheat helpers
+Every open app—games, desktop apps, and launchers alike—receives the close request unless it is:
+- On your **Apps to keep open** list (matched by `.exe` name)
+- A protected Windows system component
+- A background helper, overlay, or anti-cheat subprocess
 
 <details>
-<summary>Supported game launchers (kept open automatically)</summary>
+<summary>Supported launchers in Add app discovery</summary>
 
-- **Steam** (`steam.exe`, `steamwebhelper.exe`, overlays)
-- **Riot Client & Vanguard** (`RiotClientServices.exe`, `RiotClientUx.exe`, `vgtray.exe`)
-- **Epic Games Launcher** (`EpicGamesLauncher.exe`, `EpicWebHelper.exe`, EOS overlay)
-- **Battle.net** (`Battle.net.exe`, Blizzard Agent)
-- **EA App** (`EADesktop.exe`, `EALauncher.exe`, background helpers)
-- **Ubisoft Connect** (`UbisoftConnect.exe`, `upc.exe`)
-- **GOG Galaxy** (`GalaxyClient.exe`)
-- **Xbox / Microsoft Gaming** (`XboxPcApp.exe`, `GamingServices.exe`, Game Bar)
-- **Rockstar Games Launcher** (`Launcher.exe`, Social Club helper)
-- **Amazon Games**, **itch.io**, **Playnite**, **Heroic**, **HoYoPlay**, **Wargaming Game Center**, **Minecraft / Prism / Modrinth / CurseForge**
+dusk reads local install metadata (no accounts or network calls) to surface your installed titles with their real icons and names:
+
+- **Steam** (all library drives via `libraryfolders.vdf` and `appmanifest_*.acf`)
+- **Riot Games** (VALORANT, League of Legends, and more via Riot metadata)
+- **Epic Games** (installed manifests)
+- **Battle.net**, **EA App**, **Ubisoft Connect**, **GOG Galaxy**, **Xbox / Game Pass**, **Rockstar Games**
+- **Standard Windows installed apps** and **currently running apps**
 
 </details>
 

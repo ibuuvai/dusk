@@ -9,26 +9,29 @@ use std::{
 };
 
 #[test]
-fn idle_scope_closes_apps_and_respects_exclusions_and_launchers() {
+fn idle_scope_closes_apps_and_respects_exclusions_and_helpers() {
     let mut cfg = Settings::default();
     let editor = r"c:\apps\editor.exe";
     let game = r"c:\games\cs2.exe";
+    let steam = r"c:\program files (x86)\steam\steam.exe";
 
     assert!(eligible(&cfg, editor));
     assert!(eligible(&cfg, game));
-    assert!(!eligible(&cfg, r"c:\program files (x86)\steam\steam.exe"));
+    assert!(eligible(&cfg, steam));
     assert!(!eligible(
         &cfg,
-        r"c:\riot games\riot client\riotclientservices.exe"
+        r"c:\program files (x86)\steam\bin\cef\steamwebhelper.exe"
     ));
     assert!(!eligible(
         &cfg,
-        r"c:\program files (x86)\epic games\launcher\epicgameslauncher.exe"
+        r"c:\riot games\riot client\ux\riotclientuxrender.exe"
     ));
     assert!(!eligible(&cfg, r"c:\windows\explorer.exe"));
 
     cfg.extra.push(Exclusion::from_exe("editor.exe"));
+    cfg.extra.push(Exclusion::from_exe("steam.exe"));
     assert!(!eligible(&cfg, editor));
+    assert!(!eligible(&cfg, steam));
 }
 
 #[test]
@@ -108,7 +111,7 @@ fn isolated_app_exit() {
         ("Player", "normal"),
         ("Renderer", "refuse"),
         ("ExcludedApp", "normal"),
-        ("steam", "normal"),
+        ("steamwebhelper", "normal"),
     ] {
         let file = root.join(format!("{name}.exe"));
         fs::copy(env::current_exe().unwrap(), &file).unwrap();
@@ -164,9 +167,9 @@ fn isolated_app_exit() {
         assert!(child.try_wait().unwrap().is_none());
     }
     assert!(!root.join("ExcludedApp.requested").exists());
-    assert!(!root.join("steam.requested").exists());
+    assert!(!root.join("steamwebhelper.requested").exists());
     drop(jobs);
-    for file in ["Player", "Renderer", "ExcludedApp", "steam"] {
+    for file in ["Player", "Renderer", "ExcludedApp", "steamwebhelper"] {
         let _ = fs::remove_file(root.join(format!("{file}.exe")));
         let _ = fs::remove_file(root.join(format!("{file}.requested")));
     }

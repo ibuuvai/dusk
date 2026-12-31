@@ -249,7 +249,7 @@ impl Screen {
             g.icon("\u{e73e}", LEFT + 27., y, 18., LILAC);
             g.bold("Apps to keep open", LEFT + 48., y - 9., 310., 14., INK);
             let description = match self.cfg.extra.as_slice() {
-                [] => "Optional. Launchers stay open automatically.".into(),
+                [] => "Optional. Add apps or launchers you want kept open.".into(),
                 [only] => only.display_name().to_owned(),
                 items => format!("{} apps kept open", items.len()),
             };
@@ -304,21 +304,7 @@ impl Screen {
             13.5,
             SUB,
         );
-        self.preferences(g, 184., 68.);
-
-        // Subtle info strip explaining automatic launcher protection
-        let info_y = 374.;
-        g.rect(LEFT, info_y, WIDTH, 36., 7., 0x1a1a20);
-        g.outline(LEFT, info_y, WIDTH, 36., 7., 0x2c2c35);
-        g.icon("\u{e946}", LEFT + 22., info_y + 18., 14., LILAC);
-        g.label(
-            "Game launchers (Steam, Riot, Epic, Battle.net, EA, Ubisoft, GOG, Xbox) always stay open.",
-            LEFT + 40.,
-            info_y + 17.,
-            WIDTH - 52.,
-            12.2,
-            SUB,
-        );
+        self.preferences(g, 192., 72.);
 
         let show_install = !self.options.iter().any(|(id, _)| id == idle_plan::ID);
         if show_install {
@@ -327,7 +313,7 @@ impl Screen {
                 InstallPlan,
                 "Install idle plan",
                 RIGHT - 143.,
-                444.,
+                436.,
                 143.,
                 false,
             );
@@ -342,7 +328,7 @@ impl Screen {
         g.label(
             text,
             LEFT - 1.,
-            443.,
+            435.,
             if show_install { WIDTH - 155. } else { WIDTH },
             13.,
             if self.note.is_empty() { MUTED } else { PEACH },
@@ -352,7 +338,7 @@ impl Screen {
     fn exclusions(&mut self, g: &Paint) {
         g.bold("Apps to keep open", LEFT - 2., 89., WIDTH - 120., 23., INK);
         g.label(
-            "These apps stay open when dusk activates. Launchers stay open automatically.",
+            "These apps are skipped when dusk closes open windows.",
             LEFT - 1.,
             119.,
             WIDTH - 124.,
