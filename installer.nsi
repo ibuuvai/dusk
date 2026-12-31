@@ -5,7 +5,7 @@ SetCompressor /SOLID lzma
 !include "x64.nsh"
 !include "LogicLib.nsh"
 !ifndef VERSION
-!define VERSION "1.0.0-beta.1"
+!define VERSION "1.0.0-beta.2"
 !endif
 !define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\dusk-idle"
 !ifndef BINDIR
@@ -17,7 +17,7 @@ Name "dusk ${VERSION}"
 OutFile "dist\dusk-${VERSION}-windows-x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\dusk-idle"
 BrandingText "dusk   /   ${VERSION}"
-VIProductVersion "1.0.0.1"
+VIProductVersion "1.0.0.2"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "ProductName" "dusk"
