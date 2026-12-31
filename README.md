@@ -1,6 +1,6 @@
 # dusk
 
-A minimal, native Rust tray utility for people who leave their PC on. Designed for lower power consumption and cooler temperatures—when you step away, dusk closes open apps cleanly and optionally switches to an efficient idle power plan, keeping only the apps you choose open.
+A minimal, native Rust tray utility for people who leave their PC on. Designed for lower power consumption and cooler temperatures—when you step away, dusk closes open apps cleanly and switches to the **dusk** idle power plan, keeping only the apps you choose open.
 
 No Electron. No WebView2. No telemetry. No logging. No bloat. Free and open source.
 
@@ -15,13 +15,14 @@ No Electron. No WebView2. No telemetry. No logging. No bloat. Free and open sour
 If you rarely shut your PC down, leaving a game on a pause screen or heavy desktop apps open overnight wastes power and keeps your GPU and CPU running hot. dusk keeps your machine cool and quiet automatically:
 
 - **Walk away without worrying:** finish playing, head to bed, or let kids walk away from a couch PC. Once keyboard, mouse, and controller input stop, dusk closes everything left open except the apps you chose to keep—like Steam or Epic downloading games in the background while you sleep.
-- **Keep AI tools ready at lower power:** add your AI app or coding agent to **Apps to keep open** and enable **Efficient idle** + **Prevent automatic sleep**. While you're away, forgotten apps close, displays sleep after 1 minute, and the CPU drops boost clocks to stay cool and low-wattage while still keeping 100% max state available for background work. The moment you move your mouse, type, or pick up a controller, your normal full-power plan returns immediately.
+- **Keep AI tools ready at lower power:** add your AI app or coding agent to **Apps to keep open** and select the **dusk** idle power plan. While you're away, forgotten apps close, displays sleep after 1 minute, and the CPU drops boost clocks to stay cool and low-wattage while still keeping 100% max state available for background work. The moment you move your mouse, type, or pick up a controller, your normal power plan returns immediately.
 
 ## Why dusk
 
-- **Does one thing well:** tracks keyboard, mouse, and controller activity (Xbox, PlayStation, Switch, and HID gamepads), warns you one minute before idle, sends a normal close request to open apps, and optionally switches Windows power plans.
-- **Fast and tiny:** pure Rust + Win32. The background tray process (`dusk.exe`) is ~400 KB and stays out of your way.
-- **All launchers supported:** discovers installed apps and games across Windows, Steam, Riot, Epic Games, Battle.net, EA App, Ubisoft Connect, GOG, Xbox, and Rockstar—with real icons right inside **Add app**. Add any app or launcher you want kept open in one click.
+- **Does one thing well:** tracks keyboard, mouse, and controller activity (Xbox, PlayStation, Switch, and HID gamepads), warns you one minute before idle, sends a normal close request to open apps, and switches Windows power plans cleanly.
+- **Fast and tiny:** pure Rust + Win32. The background tray process (`dusk.exe`) is ~410 KB with a crisp HiDPI dark tray menu.
+- **Real apps, background detection, and all launchers:** detects both open windows and background/tray apps (like Steam, ChatGPT, and Discord) plus installed apps and titles across Steam, Riot, Epic Games, Battle.net, EA App, Ubisoft Connect, GOG, Xbox, and Rockstar—all with their real Windows icons inside **Add app**.
+- **Smart Windows sleep check:** reads your active Windows power plan directly—showing **Already off** when automatic sleep is already disabled, or offering a one-click **Turn off sleep** button if Windows would otherwise put your PC to sleep.
 - **Private by design:** runs 100% locally. No network requests, no telemetry, no analytics, no activity logs, no keystroke recording, no background monitoring.
 
 ## Install or run portable
@@ -30,7 +31,7 @@ Open **Assets** on the [releases page](https://github.com/ibuuvai/dusk/releases)
 
 | Version | How to start |
 | --- | --- |
-| **Installer** · `-setup.exe` | Adds dusk to your Start menu. Optional checkboxes for **Efficient idle power plan** and **Start in the tray when I sign in**. |
+| **Installer** · `-setup.exe` | Adds dusk to your Start menu. Optional checkboxes for **Install the dusk idle power plan** and **Start in the tray when I sign in**. |
 | **Portable** · `-portable.zip` | Extract the ZIP to a writable folder and run `dusk.exe`. Keep the files together, including `portable.flag`. |
 
 Unsigned beta builds may trigger a Windows SmartScreen warning. Verify your download against `SHA256SUMS.txt` in the release assets.
@@ -38,13 +39,14 @@ Unsigned beta builds may trigger a Windows SmartScreen warning. Verify your down
 ## Quick setup
 
 1. Pick your **Idle delay** (`5` to `60` minutes). Keyboard, mouse, and controller input reset the timer automatically.
-2. Choose an **Idle power plan**, or install **Efficient idle** for lower idle power and temperatures.
-3. Turn on **Prevent automatic sleep** if you want Windows to stay awake for overnight downloads or background AI tasks.
-4. Click **Add app** to pick any running or installed app—such as Steam, a downloader, or an AI client—that you want kept open. Search by name, `.exe`, or launcher, or browse for any `.exe`.
-5. Click **Enable** or **Finish paused**. Closing the window leaves dusk in the system tray—click the crescent icon to reopen it, or right-click to pause, resume, or exit.
+2. Confirm or switch your **Normal power plan** (the Windows plan used while you're at your PC).
+3. Choose your **Idle power plan**, or install the **dusk** power plan for lower idle wattage and cooler temperatures.
+4. Check **Automatic sleep**: if Windows is already set to never sleep on AC, dusk shows **Already off**; otherwise click **Turn off sleep** so your PC stays awake for downloads or AI tasks.
+5. Click **Add app** to pick any running, tray, or installed app—such as Steam, ChatGPT, or Discord—that you want kept open.
+6. Click **Enable** or **Finish paused**. Closing the window leaves dusk in the system tray—click the crescent icon to reopen it, or right-click for the dark tray menu to pause, resume, or exit.
 
 <p align="center">
-  <img src="docs/add-app.png" width="620" alt="Add apps modal with live search and real icons">
+  <img src="docs/add-app.png" width="620" alt="Add apps modal with running and background apps and real icons">
 </p>
 
 > [!IMPORTANT]
@@ -68,22 +70,22 @@ dusk reads local install metadata (no accounts or network calls) to surface your
 - **Riot Games** (VALORANT, League of Legends, and more via Riot metadata)
 - **Epic Games** (installed manifests)
 - **Battle.net**, **EA App**, **Ubisoft Connect**, **GOG Galaxy**, **Xbox / Game Pass**, **Rockstar Games**
-- **Standard Windows installed apps** and **currently running apps**
+- **Standard Windows installed apps**, **open windows**, and **background/tray apps**
 
 </details>
 
 ## Power and temperature while you're away
 
-Leave **Idle power plan** on **Keep current power plan**, choose any existing Windows plan, or install **Efficient idle** from **Settings → Install idle plan**.
+Switch your **Normal power plan** anytime right inside dusk, and pick **dusk** (or any Windows power plan, or **Keep current power plan**) for **Idle power plan**.
 
-**Efficient idle** is a separate Windows power plan—your usual plan stays untouched. dusk switches to it when idle and switches back as soon as you return. If you manually change plans while away, dusk respects your choice. dusk never touches GPU clocks, voltage limits, or driver settings—closing idle 3D apps lets your GPU drop to its natural idle state on NVIDIA, AMD, and Intel alike.
+The **dusk** power plan is a separate Windows power plan—your usual plan stays untouched. dusk switches to it when idle and switches back as soon as you return. If you manually change plans while away, dusk respects your choice. dusk never touches GPU clocks, voltage limits, or driver settings—closing idle 3D apps lets your GPU drop to its natural idle state on NVIDIA, AMD, and Intel alike.
 
 <details>
-<summary>What Efficient idle configures</summary>
+<summary>What the dusk power plan configures</summary>
 
 dusk duplicates Windows Balanced (or your active plan if Balanced is missing) and updates plugged-in (AC) settings on that copy only:
 
-| Plugged-in setting | Efficient idle |
+| Plugged-in setting | dusk plan |
 | --- | --- |
 | Display timeout | 1 minute |
 | Automatic sleep | Never |
@@ -107,7 +109,7 @@ Right-click the tray icon and choose **Exit dusk** first.
 
 - **Installed:** run the new installer to update, or uninstall via **Windows Settings → Apps → Installed apps**.
 - **Portable:** keep your `data` folder when updating, or delete the extracted folder to remove everything.
-- **Optional power plan:** switch to your usual plan in **Control Panel → Power Options**, then delete **Efficient idle** if you no longer want it.
+- **Optional power plan:** switch to your usual plan in **Control Panel → Power Options**, then delete **dusk** if you no longer want it.
 
 </details>
 

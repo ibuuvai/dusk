@@ -4,6 +4,7 @@ use crate::{H, W};
 #[derive(Clone)]
 pub enum Value {
     Delay(u32),
+    NormalPlan(String),
     Plan(String),
     InstallPlan,
 }

@@ -14,7 +14,7 @@ use windows_sys::{
     Win32::{
         Foundation::*,
         System::{LibraryLoader::*, RemoteDesktop::ProcessIdToSessionId, Threading::*},
-        UI::{Shell::*, WindowsAndMessaging::*},
+        UI::{HiDpi::*, Shell::*, WindowsAndMessaging::*},
     },
 };
 
@@ -23,9 +23,11 @@ mod input;
 mod launchers;
 mod settings;
 mod targets;
+mod tray_menu;
 
 use input::{enter, limit, restore, wake_request, Input, LIMIT};
 use settings::{Settings, RELOAD};
+use tray_menu::TrayChoice;
 
 const TRAY_EVENT: u32 = WM_APP + 5;
 const OPEN_PANEL: u32 = WM_APP + 6;
@@ -224,49 +226,17 @@ impl App {
     }
 
     unsafe fn menu(&mut self) -> bool {
-        const OPEN: usize = 1;
-        const TOGGLE: usize = 2;
-        const EXIT: usize = 4;
-        let menu = CreatePopupMenu();
-        if menu.is_null() {
-            return false;
-        }
-        AppendMenuW(menu, MF_STRING, OPEN, w!("Open dusk"));
-        if self.config.onboarded {
-            let label = if self.config.enabled {
-                w!("Pause dusk")
-            } else {
-                w!("Resume dusk")
-            };
-            AppendMenuW(menu, MF_STRING, TOGGLE, label);
-        }
-        AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        AppendMenuW(menu, MF_STRING, EXIT, w!("Exit dusk"));
-        let mut cursor: POINT = zeroed();
-        GetCursorPos(&mut cursor);
-        SetForegroundWindow(self.icon.hWnd);
-        let command = TrackPopupMenu(
-            menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
-            cursor.x,
-            cursor.y,
-            0,
-            self.icon.hWnd,
-            null(),
-        ) as usize;
-        DestroyMenu(menu);
-        PostMessageW(self.icon.hWnd, WM_NULL, 0, 0);
-        match command {
-            OPEN => open_panel(),
-            TOGGLE => {
+        match tray_menu::show(self.icon.hWnd, self.config.onboarded, self.config.enabled) {
+            TrayChoice::Open => open_panel(),
+            TrayChoice::Toggle => {
                 let mut config = Settings::load();
                 config.enabled = !config.enabled;
                 if config.save().is_ok() {
                     self.reload();
                 }
             }
-            EXIT => return true,
-            _ => {}
+            TrayChoice::Exit => return true,
+            TrayChoice::None => {}
         }
         false
     }
@@ -293,6 +263,7 @@ fn main() {
         return;
     }
     unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let mutex = CreateMutexW(null(), 0, w!(r"Local\DuskIdleAgent"));
         if mutex.is_null() {
             return;

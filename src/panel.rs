@@ -55,7 +55,9 @@ enum Action {
     Navigate(Tab),
     ToggleDusk,
     SetDelay,
+    SetNormalPlan,
     SetPlan,
+    DisableSleep,
     StayAwake,
     InstallPlan,
     Pick(usize),
@@ -103,15 +105,20 @@ struct Screen {
     cfg: Settings,
     online: bool,
     options: Vec<(String, String)>,
+    active_plan: String,
+    sleep_minutes: Option<u32>,
     note: String,
     until: Instant,
 }
 
 impl Screen {
     fn new(k: f32, cfg: Settings) -> Self {
+        idle_plan::migrate_legacy_name();
         let discovered = unsafe { apps::discover_all() };
         let catalog: HashMap<String, AppEntry> =
             discovered.into_iter().map(|a| (a.exe.clone(), a)).collect();
+        let active_plan = active().map(|g| key(&g)).unwrap_or_default();
+        let sleep_minutes = idle_plan::active_sleep_timeout_minutes();
         Self {
             tab: Tab::Exclusions,
             choice: None,
@@ -129,6 +136,8 @@ impl Screen {
             cfg,
             online: !agent().is_null(),
             options: plans(),
+            active_plan,
+            sleep_minutes,
             note: String::new(),
             until: Instant::now(),
         }
@@ -177,10 +186,24 @@ impl Screen {
         self.until = Instant::now() + Duration::from_secs(4);
     }
 
+    fn refresh_power_state(&mut self) -> bool {
+        let next_plan = active().map(|g| key(&g)).unwrap_or_default();
+        let next_sleep = idle_plan::active_sleep_timeout_minutes();
+        let next_options = plans();
+        let changed = self.active_plan != next_plan
+            || self.sleep_minutes != next_sleep
+            || self.options != next_options;
+        self.active_plan = next_plan;
+        self.sleep_minutes = next_sleep;
+        self.options = next_options;
+        changed
+    }
+
     fn refresh(&mut self) -> bool {
         let online = !agent().is_null();
         let mut dirty = self.online != online;
         self.online = online;
+        dirty |= self.refresh_power_state();
         // Keep the draft local until the user finishes first-run setup.
         if self.cfg.onboarded {
             let saved = Settings::load();
@@ -334,6 +357,15 @@ impl Screen {
     fn apply_choice(&mut self, value: Value) -> bool {
         match value {
             Value::Delay(minutes) => self.cfg.minutes = minutes,
+            Value::NormalPlan(id) => {
+                if let Err(error) = idle_plan::set_active_plan(&id) {
+                    self.note(&error);
+                } else {
+                    self.refresh_power_state();
+                    self.note("Switched normal power plan");
+                }
+                return false;
+            }
             Value::Plan(id) => self.cfg.idle = id,
             Value::InstallPlan => return self.install_plan(),
         }
@@ -410,8 +442,28 @@ impl Screen {
                     140.,
                 );
             }
+            SetNormalPlan => {
+                self.refresh_power_state();
+                let mut items: Vec<Item> = self
+                    .options
+                    .iter()
+                    .filter(|(id, _)| id != idle_plan::ID || self.options.len() == 1)
+                    .map(|(id, name)| Item::new(name.clone(), Value::NormalPlan(id.clone())))
+                    .collect();
+                if items.is_empty() {
+                    items = self
+                        .options
+                        .iter()
+                        .map(|(id, name)| Item::new(name.clone(), Value::NormalPlan(id.clone())))
+                        .collect();
+                }
+                let selected = items.iter().position(
+                    |item| matches!(&item.value, Value::NormalPlan(id) if id == &self.active_plan),
+                );
+                self.choose(SetNormalPlan, items, selected, 218.);
+            }
             SetPlan => {
-                self.options = plans();
+                self.refresh_power_state();
                 let installed = self.options.iter().any(|(id, _)| id == idle_plan::ID);
                 let mut items = vec![Item::new(
                     "Keep current power plan",
@@ -421,16 +473,20 @@ impl Screen {
                     items.push(Item::new(name.clone(), Value::Plan(id.clone())));
                 }
                 if !installed {
-                    items.push(Item::new(
-                        "Install efficient idle plan…",
-                        Value::InstallPlan,
-                    ));
+                    items.push(Item::new("Install dusk power plan…", Value::InstallPlan));
                 }
                 let selected = items.iter().position(
                     |item| matches!(&item.value, Value::Plan(id) if id == &self.cfg.idle),
                 );
                 self.choose(SetPlan, items, selected, 218.);
             }
+            DisableSleep => match idle_plan::disable_active_sleep() {
+                Ok(()) => {
+                    self.refresh_power_state();
+                    self.note("Automatic sleep turned off on your active power plan");
+                }
+                Err(error) => self.note(&error),
+            },
             InstallPlan => changed = self.install_plan(),
             StayAwake => {
                 self.cfg.stay_awake = !self.cfg.stay_awake;
@@ -611,6 +667,9 @@ fn main() {
         );
         if snapshot {
             s.online = true;
+            if s.options.iter().any(|(id, _)| id == idle_plan::ID) {
+                s.cfg.idle = idle_plan::ID.into();
+            }
             draw::snapshot(&mut s, "onboarding.png", 1.5);
             s.cfg.onboarded = true;
             s.cfg.enabled = true;
@@ -623,9 +682,6 @@ fn main() {
                 draw::snapshot(&mut s, name, 1.5);
             }
             s.open_picker();
-            if let Some(p) = &mut s.picker {
-                p.set_filter(picker::PickerFilter::Installed);
-            }
             draw::snapshot(&mut s, "add-app.png", 1.5);
             s.picker = None;
 

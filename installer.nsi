@@ -5,7 +5,7 @@ SetCompressor /SOLID lzma
 !include "x64.nsh"
 !include "LogicLib.nsh"
 !ifndef VERSION
-!define VERSION "1.0.0-beta.2"
+!define VERSION "1.0.0-beta.3"
 !endif
 !define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\dusk-idle"
 !ifndef BINDIR
@@ -17,7 +17,7 @@ Name "dusk ${VERSION}"
 OutFile "dist\dusk-${VERSION}-windows-x64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\dusk-idle"
 BrandingText "dusk   /   ${VERSION}"
-VIProductVersion "1.0.0.2"
+VIProductVersion "1.0.0.3"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "ProductName" "dusk"
@@ -79,10 +79,10 @@ Section "dusk and Start menu shortcut" Core
   WriteRegDWORD HKCU "${APPKEY}" "NoRepair" 1
   Delete "$SMSTARTUP\dusk-idle.lnk"
 SectionEnd
-Section /o "Install the efficient idle power plan" IdlePlan
+Section /o "Install the dusk idle power plan" IdlePlan
   ExecWait '"$INSTDIR\dusk-ui.exe" --install-idle-plan' $0
   ${If} $0 != 0
-    MessageBox MB_OK|MB_ICONINFORMATION "Windows did not install the idle plan. You can try again in Settings." /SD IDOK
+    MessageBox MB_OK|MB_ICONINFORMATION "Windows did not install the dusk power plan. You can try again in Settings." /SD IDOK
   ${EndIf}
 SectionEnd
 Section /o "Start in the tray when I sign in" AutoRun

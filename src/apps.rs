@@ -24,7 +24,9 @@ use windows_sys::Win32::{
         },
     },
     Storage::FileSystem::*,
-    System::{Registry::*, RemoteDesktop::ProcessIdToSessionId, Threading::*},
+    System::{
+        Diagnostics::ToolHelp::*, Registry::*, RemoteDesktop::ProcessIdToSessionId, Threading::*,
+    },
     UI::{Shell::*, WindowsAndMessaging::*},
 };
 
@@ -421,40 +423,150 @@ fn is_good_display_name(name: &str) -> bool {
     ) && !lower.ends_with(".exe")
 }
 
-/// Discover currently open user apps (filtering out Windows components and launcher helpers).
+/// Check whether a Windows PE executable targets the Windows GUI subsystem (not a CLI worker).
+fn is_gui_subsystem(path: &str) -> bool {
+    let Ok(mut file) = File::open(path) else {
+        return false;
+    };
+    let mut header = [0u8; 64];
+    if file.read_exact(&mut header).is_err() || &header[0..2] != b"MZ" {
+        return false;
+    }
+    let pe_offset = u32::from_le_bytes([header[60], header[61], header[62], header[63]]) as u64;
+    if pe_offset > 65536 {
+        return false;
+    }
+    use std::io::{Seek, SeekFrom};
+    if file.seek(SeekFrom::Start(pe_offset)).is_err() {
+        return false;
+    }
+    let mut pe = [0u8; 96];
+    if file.read_exact(&mut pe).is_err() || &pe[0..4] != b"PE\0\0" {
+        return false;
+    }
+    let opt_magic = u16::from_le_bytes([pe[24], pe[25]]);
+    // PE32 (0x10b) or PE32+ (0x20b): Subsystem field is at optional header offset 68 => pe[24 + 68] = pe[92..94]
+    if opt_magic != 0x10b && opt_magic != 0x20b {
+        return false;
+    }
+    let subsystem = u16::from_le_bytes([pe[92], pe[93]]);
+    subsystem == 2 // IMAGE_SUBSYSTEM_WINDOWS_GUI
+}
+
+fn is_background_system_or_worker(lower_path: &str, exe: &str) -> bool {
+    let stem = exe.strip_suffix(".exe").unwrap_or(exe);
+    if matches!(
+        stem,
+        "node"
+            | "node_repl"
+            | "cloudflared"
+            | "winget"
+            | "agy"
+            | "codex"
+            | "cncmd"
+            | "amdrssrcext"
+            | "radeonsoftware"
+            | "t3-resource-monitor"
+            | "codex-code-mode-host"
+            | "codex-computer-use-swift"
+            | "runtimebroker"
+            | "widgets"
+            | "widgetservice"
+            | "phoneexperiencehost"
+            | "crossdeviceresume"
+            | "gameinputsvc"
+            | "nvcontainer"
+            | "nvdisplay.container"
+            | "nvidia share"
+            | "nvidia overlay"
+            | "igfxem"
+            | "igfxhk"
+            | "igfxtray"
+            | "rtkauduservice64"
+            | "audiodg"
+            | "ctfmon"
+            | "dllhost"
+            | "smartscreen"
+            | "searchindexer"
+            | "msmpeng"
+            | "mpdefendercoreservice"
+    ) {
+        return true;
+    }
+    if stem.contains("headless")
+        || stem.contains("resource-monitor")
+        || stem.contains("crash")
+        || stem.contains("telemetry")
+        || stem.contains("daemon")
+        || stem.contains("overlay")
+        || stem.ends_with(".tmp")
+    {
+        return true;
+    }
+    [
+        r"\temp\",
+        r"\tmp\",
+        r"\antigravity-tmp\",
+        r"\.t3\tools\",
+        r"\amd\cnext\",
+        r"\nvidia corporation\",
+        r"\intel\",
+        r"\realtek\",
+        r"\microsoft\edgewebview\",
+        r"\windowsapps\microsoft.",
+        r"\app\resources\",
+    ]
+    .iter()
+    .any(|part| lower_path.contains(part))
+}
+
+/// Discover currently running user apps—including visible windows AND tray/background GUI apps
+/// like Steam, ChatGPT, Discord, etc.
 pub unsafe fn discover_running() -> Vec<AppEntry> {
-    unsafe extern "system" fn collect(hw: HWND, param: LPARAM) -> i32 {
-        if IsWindowVisible(hw) != 0
-            && GetWindow(hw, GW_OWNER).is_null()
-            && GetWindowLongW(hw, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as i32 == 0
-            && GetWindowTextLengthW(hw) > 0
-        {
-            let mut pid = 0u32;
-            GetWindowThreadProcessId(hw, &mut pid);
-            if pid != 0 {
-                let mut title = [0u16; 128];
-                let len = GetWindowTextW(hw, title.as_mut_ptr(), title.len() as i32);
-                let text = if len > 0 {
-                    String::from_utf16_lossy(&title[..len as usize])
-                } else {
-                    String::new()
-                };
-                (*(param as *mut Vec<(u32, String)>)).push((pid, text));
-            }
+    unsafe extern "system" fn collect_windows(hw: HWND, param: LPARAM) -> i32 {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hw, &mut pid);
+        if pid != 0 {
+            let visible = IsWindowVisible(hw) != 0
+                && GetWindow(hw, GW_OWNER).is_null()
+                && GetWindowLongW(hw, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as i32 == 0
+                && GetWindowTextLengthW(hw) > 0;
+            let map = &mut *(param as *mut HashMap<u32, bool>);
+            map.entry(pid)
+                .and_modify(|v| *v |= visible)
+                .or_insert(visible);
         }
         1
     }
 
-    let mut found: Vec<(u32, String)> = Vec::new();
-    EnumWindows(Some(collect), (&mut found as *mut _) as isize);
+    let mut window_pids: HashMap<u32, bool> = HashMap::new();
+    EnumWindows(Some(collect_windows), (&mut window_pids as *mut _) as isize);
+
+    let mut all_pids: Vec<u32> = window_pids.keys().copied().collect();
+    let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if snap != INVALID_HANDLE_VALUE && !snap.is_null() {
+        let mut entry: PROCESSENTRY32W = zeroed();
+        entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+        if Process32FirstW(snap, &mut entry) != 0 {
+            loop {
+                if !window_pids.contains_key(&entry.th32ProcessID) {
+                    all_pids.push(entry.th32ProcessID);
+                }
+                if Process32NextW(snap, &mut entry) == 0 {
+                    break;
+                }
+            }
+        }
+        CloseHandle(snap);
+    }
 
     let self_pid = GetCurrentProcessId();
     let mut self_session = 0u32;
     let has_session = ProcessIdToSessionId(self_pid, &mut self_session) != 0;
 
     let mut by_exe: HashMap<String, AppEntry> = HashMap::new();
-    for (pid, _window_title) in found {
-        if pid == self_pid {
+    for pid in all_pids {
+        if pid == 0 || pid == self_pid {
             continue;
         }
         if has_session {
@@ -475,11 +587,19 @@ pub unsafe fn discover_running() -> Vec<AppEntry> {
             continue;
         }
         let path = String::from_utf16_lossy(&buf[..n as usize]);
-        if protected(&path) || is_launcher_or_helper(&path) {
+        let lower = path.to_lowercase();
+        let exe = lower.rsplit('\\').next().unwrap_or("").to_owned();
+        if exe.is_empty()
+            || by_exe.contains_key(&exe)
+            || protected(&lower)
+            || is_launcher_or_helper(&lower)
+            || is_junk_exe(&exe)
+            || is_background_system_or_worker(&lower, &exe)
+        {
             continue;
         }
-        let exe = path.rsplit('\\').next().unwrap_or("").to_lowercase();
-        if exe.is_empty() || by_exe.contains_key(&exe) {
+        let has_visible = window_pids.get(&pid).copied().unwrap_or(false);
+        if !has_visible && !is_gui_subsystem(&path) {
             continue;
         }
         let name = friendly_name(&path);

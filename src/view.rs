@@ -126,32 +126,23 @@ impl Screen {
         width: f32,
         primary: bool,
     ) {
-        let hover = self.hit(id, x, y - 17., width, 34.);
+        let hover = self.hit(id, x, y - 16., width, 32.);
         let (fill, text) = if primary {
             (if hover { 0xffc4aa } else { PEACH }, PRIMARY_TEXT)
         } else {
             (if hover { 0x393943 } else { 0x292930 }, INK)
         };
-        g.rect(x, y - 17., width, 34., 6., fill);
+        g.rect(x, y - 16., width, 32., 6., fill);
         if !primary {
-            g.outline(x, y - 17., width, 34., 6., 0x42424c);
+            g.outline(x, y - 16., width, 32., 6., 0x42424c);
         }
         let offset = if id == AddApp {
-            g.icon("\u{e710}", x + 20., y, 13., text);
+            g.icon("\u{e710}", x + 19., y, 12.5, text);
             18.
         } else {
             0.
         };
-        g.text(
-            caption,
-            x + offset,
-            y - 1.,
-            width - offset,
-            13.5,
-            text,
-            1,
-            1,
-        );
+        g.text(caption, x + offset, y - 1., width - offset, 13., text, 1, 1);
     }
 
     fn dropdown(&mut self, g: &Paint, id: Action, y: f32, width: f32, value: &str) {
@@ -173,16 +164,24 @@ impl Screen {
             5.,
             if hover { 0x575761 } else { 0x404049 },
         );
-        g.label(value, x + 9., y - 1., width - 39., 13., INK);
+        g.label(value, x + 9., y - 1., width - 36., 13., INK);
         g.icon("\u{e70d}", x + width - 17., y, 11., SUB);
     }
 
     fn preferences(&mut self, g: &Paint, first: f32, step: f32) {
-        let power = first + step;
-        let awake = power + step;
+        let normal = first + step;
+        let idle = normal + step;
+        let sleep = idle + step;
         let include = !self.cfg.onboarded;
-        let rows = if include { 4. } else { 3. };
+        let rows = if include { 5. } else { 4. };
         g.card(LEFT, first - step / 2., WIDTH, step * rows);
+
+        let sleep_desc: String = match self.sleep_minutes {
+            Some(0) => "Already off on your active Windows power plan.".into(),
+            Some(mins) => format!("PC sleeps after {mins} min. Turn off so dusk stays active."),
+            None => "Keep your PC awake while dusk is enabled.".into(),
+        };
+
         for (y, icon, title, description) in [
             (
                 first,
@@ -191,17 +190,18 @@ impl Screen {
                 "Time without keyboard, mouse or controller input.",
             ),
             (
-                power,
-                "\u{e945}",
-                "Idle power plan",
-                "Your usual plan returns when you’re back.",
+                normal,
+                "\u{e770}",
+                "Normal power plan",
+                "Active while you’re at your PC.",
             ),
             (
-                awake,
-                "\u{e708}",
-                "Prevent automatic sleep",
-                "Keep downloads running while enabled.",
+                idle,
+                "\u{e945}",
+                "Idle power plan",
+                "Used while you’re away.",
             ),
+            (sleep, "\u{e708}", "Automatic sleep", sleep_desc.as_str()),
         ] {
             if y != first {
                 g.line(
@@ -213,10 +213,12 @@ impl Screen {
                     1.,
                 );
             }
-            g.icon(icon, LEFT + 27., y, 18., LILAC);
-            g.bold(title, LEFT + 48., y - 9., 310., 14., INK);
-            g.label(description, LEFT + 48., y + 9., 345., 12.3, SUB);
+            g.icon(icon, LEFT + 27., y, 17.5, LILAC);
+            g.bold(title, LEFT + 48., y - 9., 310., 13.8, INK);
+            g.label(description, LEFT + 48., y + 9., 335., 12., SUB);
         }
+
+        // Row 1: Idle delay
         self.dropdown(
             g,
             SetDelay,
@@ -224,20 +226,67 @@ impl Screen {
             128.,
             &format!("{} minutes", self.cfg.minutes),
         );
-        let plan = if self.cfg.idle.is_empty() {
+
+        // Row 2: Normal power plan
+        let normal_name = self
+            .options
+            .iter()
+            .find(|(id, _)| id == &self.active_plan)
+            .map(|(_, name)| name.clone())
+            .unwrap_or_else(|| "Windows default".into());
+        self.dropdown(g, SetNormalPlan, normal, 206., &normal_name);
+
+        // Row 3: Idle power plan
+        let idle_name = if self.cfg.idle.is_empty() {
             "Keep current power plan".to_owned()
         } else {
             self.options
                 .iter()
-                .find(|o| o.0 == self.cfg.idle)
-                .map(|o| o.1.clone())
+                .find(|(id, _)| id == &self.cfg.idle)
+                .map(|(_, name)| name.clone())
                 .unwrap_or_else(|| "Plan unavailable".into())
         };
-        self.dropdown(g, SetPlan, power, 206., &plan);
-        let hover = self.hit(StayAwake, RIGHT - 64., awake - 17., 52., 34.);
-        g.toggle(RIGHT - 51., awake, self.cfg.stay_awake, hover);
+        self.dropdown(g, SetPlan, idle, 206., &idle_name);
+
+        // Row 4: Smart automatic sleep status / action
+        match self.sleep_minutes {
+            Some(0) => {
+                let bw = 104.;
+                let bx = RIGHT - bw - 16.;
+                g.rect(bx, sleep - 14., bw, 28., 6., 0x1e322b);
+                g.outline(bx, sleep - 14., bw, 28., 6., 0x325a4c);
+                g.icon("\u{e73e}", bx + 16., sleep, 11., GREEN);
+                g.text(
+                    "Already off",
+                    bx + 24.,
+                    sleep - 1.,
+                    bw - 28.,
+                    12.,
+                    GREEN,
+                    1,
+                    1,
+                );
+            }
+            Some(_) => {
+                self.button(
+                    g,
+                    DisableSleep,
+                    "Turn off sleep",
+                    RIGHT - 134.,
+                    sleep,
+                    118.,
+                    false,
+                );
+            }
+            None => {
+                let hover = self.hit(StayAwake, RIGHT - 64., sleep - 17., 52., 34.);
+                g.toggle(RIGHT - 51., sleep, self.cfg.stay_awake, hover);
+            }
+        }
+
+        // Row 5 (onboarding only): Apps to keep open
         if include {
-            let y = awake + step;
+            let y = sleep + step;
             g.line(
                 LEFT + 1.,
                 y - step / 2.,
@@ -246,29 +295,29 @@ impl Screen {
                 LINE,
                 1.,
             );
-            g.icon("\u{e73e}", LEFT + 27., y, 18., LILAC);
-            g.bold("Apps to keep open", LEFT + 48., y - 9., 310., 14., INK);
+            g.icon("\u{e73e}", LEFT + 27., y, 17.5, LILAC);
+            g.bold("Apps to keep open", LEFT + 48., y - 9., 310., 13.8, INK);
             let description = match self.cfg.extra.as_slice() {
                 [] => "Optional. Add apps or launchers you want kept open.".into(),
                 [only] => only.display_name().to_owned(),
                 items => format!("{} apps kept open", items.len()),
             };
-            g.label(&description, LEFT + 48., y + 9., 340., 12.3, SUB);
+            g.label(&description, LEFT + 48., y + 9., 335., 12., SUB);
             self.button(g, AddApp, "Add app", RIGHT - 128., y, 112., false);
         }
     }
 
     fn setup(&mut self, g: &Paint) {
-        g.bold("Set up idle mode", LEFT - 2., 88., WIDTH, 23., INK);
+        g.bold("Set up idle mode", LEFT - 2., 82., WIDTH, 22.5, INK);
         g.label(
             "Open apps get a normal close request when you step away.",
             LEFT - 1.,
-            116.,
+            109.,
             WIDTH,
-            13.5,
+            13.2,
             SUB,
         );
-        self.preferences(g, 174., 58.);
+        self.preferences(g, 158., 49.);
         let notice = if self.note.is_empty() {
             "Save your work before stepping away. Some apps quit without a prompt."
         } else {
@@ -277,9 +326,9 @@ impl Screen {
         g.label(
             notice,
             LEFT,
-            406.,
+            408.,
             WIDTH,
-            13.,
+            12.8,
             if self.note.is_empty() { SUB } else { PEACH },
         );
         self.button(
@@ -287,49 +336,49 @@ impl Screen {
             FinishPaused,
             "Finish paused",
             RIGHT - 250.,
-            448.,
+            449.,
             124.,
             false,
         );
-        self.button(g, EnableDusk, "Enable", RIGHT - 114., 448., 114., true);
+        self.button(g, EnableDusk, "Enable", RIGHT - 114., 449., 114., true);
     }
 
     fn settings(&mut self, g: &Paint) {
-        g.bold("Idle settings", LEFT - 2., 89., WIDTH, 23., INK);
+        g.bold("Idle settings", LEFT - 2., 86., WIDTH, 22.5, INK);
         g.label(
             "You’ll get a Windows notification one minute before idle.",
             LEFT - 1.,
-            119.,
+            114.,
             WIDTH,
-            13.5,
+            13.2,
             SUB,
         );
-        self.preferences(g, 192., 72.);
+        self.preferences(g, 174., 60.);
 
         let show_install = !self.options.iter().any(|(id, _)| id == idle_plan::ID);
         if show_install {
             self.button(
                 g,
                 InstallPlan,
-                "Install idle plan",
-                RIGHT - 143.,
+                "Install dusk plan",
+                RIGHT - 146.,
                 436.,
-                143.,
+                146.,
                 false,
             );
         }
         let text = if !self.note.is_empty() {
             &self.note
         } else if show_install {
-            "Adds a separate AC plan for lower power while you’re away."
+            "Adds a separate AC plan named dusk for lower power while away."
         } else {
-            "Efficient idle uses AC settings. Changes save automatically."
+            "The dusk power plan uses AC settings. Changes save automatically."
         };
         g.label(
             text,
             LEFT - 1.,
             435.,
-            if show_install { WIDTH - 155. } else { WIDTH },
+            if show_install { WIDTH - 158. } else { WIDTH },
             13.,
             if self.note.is_empty() { MUTED } else { PEACH },
         );
