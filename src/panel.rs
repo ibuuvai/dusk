@@ -1,6 +1,6 @@
 #![cfg_attr(not(feature = "console"), windows_subsystem = "windows")]
 use std::{
-    env, fs,
+    env,
     mem::zeroed,
     process::Command,
     ptr::{null, null_mut},
@@ -19,17 +19,45 @@ use windows_sys::{
             },
         },
         System::{LibraryLoader::GetModuleHandleW, Threading::*},
-        UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+        UI::{Controls::Dialogs::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
 };
-mod art;
 mod draw;
 mod settings;
 mod view;
 use draw::*;
 use settings::*;
-const W: f32 = 800.;
-const H: f32 = 636.;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    Exclusions,
+    Preferences,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    NoAction,
+    Minimize,
+    ClosePanel,
+    Navigate(Tab),
+    ToggleDusk,
+    SetDelay,
+    SetPlan,
+    StayAwake,
+    RestartTimer,
+    AddGame,
+    RemoveGame(usize),
+    PreviousPage,
+    NextPage,
+    FinishPaused,
+    EnableDusk,
+}
+use Action::*;
+
+const GAMES_PER_PAGE: usize = 6;
+const W: f32 = 648.;
+const H: f32 = 486.;
+const HEADER: f32 = 52.;
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -39,114 +67,65 @@ fn sibling(file: &str) -> std::path::PathBuf {
 fn agent() -> HWND {
     unsafe { FindWindowW(w!("DuskIdleAgent"), null()) }
 }
-unsafe fn query(hw: HWND, id: u32) -> Option<usize> {
-    let mut n = 0;
-    if !hw.is_null() && SendMessageTimeoutW(hw, id, 0, 0, SMTO_ABORTIFHUNG, 150, &mut n) != 0 {
-        Some(n)
-    } else {
-        None
-    }
-}
-fn events() -> Vec<(String, String)> {
-    fs::read_to_string(home().join("dusk.log"))
-        .unwrap_or_default()
-        .lines()
-        .rev()
-        .filter_map(|s| {
-            let msg = s.get(20..)?;
-
-            Some((
-                s.get(..16)?.to_owned(),
-                msg.replace(" (1 windows)", " (1 window)")
-                    .replace(": true", " · done")
-                    .replace(": false", " · failed")
-                    .split(" | ")
-                    .take(3)
-                    .collect::<Vec<_>>()
-                    .join("   "),
-            ))
-        })
-        .take(8)
-        .collect()
-}
 struct Screen {
-    sky: art::Sky,
-    tab: usize,
-    hits: Vec<(usize, f32, f32, f32, f32)>,
-    hover: usize,
-    focus: usize,
+    tab: Tab,
+    page: usize,
+    hits: Vec<(Action, f32, f32, f32, f32)>,
+    hover: Action,
+    focus: Action,
     keyboard: bool,
     scale: f32,
     cfg: Settings,
     online: bool,
-    state: usize,
-
-    plan: String,
     options: Vec<(String, String)>,
-    events: Vec<(String, String)>,
     note: String,
     until: Instant,
 }
 impl Screen {
-    fn new(k: f32) -> Self {
-        let mut s = Self {
-            sky: art::Sky::new(),
-            tab: 0,
+    fn new(k: f32, cfg: Settings) -> Self {
+        Self {
+            tab: Tab::Exclusions,
+            page: 0,
             hits: vec![],
-            hover: 0,
-            focus: 0,
+            hover: NoAction,
+            focus: NoAction,
             keyboard: false,
             scale: k,
-            cfg: Settings::load(),
-            online: false,
-            state: 0,
-
-            plan: String::new(),
+            cfg,
+            online: !agent().is_null(),
             options: plans(),
-            events: events(),
             note: String::new(),
             until: Instant::now(),
-        };
-        s.refresh();
-        s
+        }
     }
-    fn hit(&mut self, id: usize, x: f32, y: f32, w: f32, h: f32) -> bool {
+    fn hit(&mut self, id: Action, x: f32, y: f32, w: f32, h: f32) -> bool {
         self.hits.push((id, x, y, w, h));
         self.hover == id
     }
-    fn get(&self, x: f32, y: f32) -> usize {
+    fn get(&self, x: f32, y: f32) -> Action {
         self.hits
             .iter()
             .find(|i| x >= i.1 && y >= i.2 && x < i.1 + i.3 && y < i.2 + i.4)
-            .map_or(0, |i| i.0)
+            .map_or(NoAction, |i| i.0)
     }
     fn note(&mut self, s: &str) {
         self.note = s.into();
         self.until = Instant::now() + Duration::from_secs(4);
     }
     fn refresh(&mut self) -> bool {
-        let hw = agent();
-        let v = unsafe { query(hw, STATUS) };
-
-        let state = v.unwrap_or(0);
-        let cfg = Settings::load();
-        let name = active()
-            .and_then(|id| self.options.iter().find(|t| t.0 == key(&id)))
-            .map(|t| t.1.clone())
-            .unwrap_or("Current Windows power plan".into());
-        let mut dirty = self.online != v.is_some()
-            || self.state >> 16 != state >> 16
-            || self.plan != name
-            || self.cfg != cfg;
-        if Instant::now() >= self.until && !self.note.is_empty() {
-            self.note.clear();
-            dirty = true
+        let online = !agent().is_null();
+        let mut dirty = self.online != online;
+        self.online = online;
+        // Keep the draft local until the user finishes first-run setup.
+        if self.cfg.onboarded {
+            let saved = Settings::load();
+            dirty |= self.cfg != saved;
+            self.cfg = saved;
         }
-        self.online = v.is_some();
-
-        self.state = state;
-        self.plan = name;
-        self.cfg = cfg;
+        if !self.note.is_empty() && Instant::now() >= self.until {
+            self.note.clear();
+            dirty = true;
+        }
         dirty
     }
     unsafe fn paint(&mut self, hw: HWND) {
@@ -184,12 +163,15 @@ impl Screen {
         }
         let mut p: POINT = zeroed();
         GetCursorPos(&mut p);
-        if self.keyboard {
-            if let Some(r) = self.hits.iter().find(|h| h.0 == self.focus) {
-                p.x = ((r.1 + r.3 - 8.) * self.scale) as i32;
-                p.y = ((r.2 + r.4) * self.scale) as i32;
-                ClientToScreen(hw, &mut p);
-            }
+        let anchor = if self.keyboard {
+            self.focus
+        } else {
+            self.hover
+        };
+        if let Some(&(_, x, y, w, h)) = self.hits.iter().find(|hit| hit.0 == anchor) {
+            p.x = ((x + w) * self.scale) as i32;
+            p.y = ((y + h + 3.) * self.scale) as i32;
+            ClientToScreen(hw, &mut p);
         }
         let n = TrackPopupMenu(m, TPM_RIGHTALIGN | TPM_RETURNCMD, p.x, p.y, 0, hw, null());
         DestroyMenu(m);
@@ -199,50 +181,100 @@ impl Screen {
             None
         }
     }
-    unsafe fn confirm(hw: HWND, title: &str, prompt: &str) -> bool {
-        MessageBoxW(
-            hw,
-            wide(prompt).as_ptr(),
-            wide(title).as_ptr(),
-            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
-        ) == IDYES
+    unsafe fn add_game(&mut self, hw: HWND) -> bool {
+        let mut names: Vec<_> = candidates()
+            .into_iter()
+            .map(|p| p.rsplit('\\').next().unwrap_or("").to_lowercase())
+            .filter(|name| !self.cfg.extra.contains(name))
+            .collect();
+        names.sort();
+        names.dedup();
+        names.insert(0, "Browse for a game (.exe)…".to_owned());
+        let Some(i) = self.choose(hw, &names, None) else {
+            return false;
+        };
+        let name = if i == 0 {
+            match browse_game(hw) {
+                Ok(Some(name)) => name,
+                Ok(None) => return false,
+                Err(message) => {
+                    self.note(message);
+                    return false;
+                }
+            }
+        } else {
+            names.swap_remove(i)
+        };
+        if self.cfg.extra.contains(&name) {
+            self.note("This game is already excluded");
+            return false;
+        }
+        self.cfg.extra.sort();
+        let index = self.cfg.extra.partition_point(|game| game < &name);
+        self.cfg.extra.insert(index, name);
+        self.page = index / GAMES_PER_PAGE;
+        true
     }
-    unsafe fn action(&mut self, hw: HWND, id: usize) {
+
+    fn start_agent(&mut self) {
+        if Command::new(sibling("dusk.exe"))
+            .arg("--tray")
+            .spawn()
+            .is_ok()
+        {
+            self.note("Starting dusk…");
+        } else {
+            self.note("Could not start dusk. Check that dusk.exe is beside the panel.");
+        }
+    }
+
+    unsafe fn save(&mut self, previous: Settings, action: Action) {
+        if self.cfg.save().is_err() {
+            self.cfg = previous;
+            self.note("Could not save. Check folder permissions.");
+            return;
+        }
+        let helper = agent();
+        if helper.is_null() {
+            // An edit after “Exit dusk” must leave the tray helper stopped.
+            self.online = false;
+            if self.cfg.enabled && matches!(action, EnableDusk | ToggleDusk) {
+                self.start_agent();
+            } else {
+                self.note("Settings saved");
+            }
+        } else if PostMessageW(helper, RELOAD, 0, 0) == 0 {
+            self.note("Settings saved. Restart dusk to apply them.");
+        } else if !previous.onboarded {
+            self.note("Reopen dusk from the sunset icon in your system tray.");
+        } else {
+            self.note("Settings saved");
+        }
+    }
+
+    unsafe fn action(&mut self, hw: HWND, id: Action) {
         let mut changed = false;
+        let previous = self.cfg.clone();
+        let previous_tab = self.tab;
+        let finishing = !self.cfg.onboarded && matches!(id, FinishPaused | EnableDusk);
         match id {
-            1 => {
+            Minimize => {
                 ShowWindow(hw, SW_MINIMIZE);
             }
-            2 => {
+            ClosePanel => {
                 DestroyWindow(hw);
                 return;
             }
-            10..=12 => {
-                self.tab = id - 10;
+            Navigate(tab) => {
+                self.tab = tab;
                 self.note.clear();
-                if id == 12 {
-                    self.events = events()
-                }
             }
-            20 if !self.online => {
-                let _ = Command::new(sibling("dusk.exe")).arg("--tray").spawn();
-                self.note("Starting dusk…");
-            }
-            20 => {
-                if !self.cfg.enabled {
-                    let prompt = if self.cfg.force {
-                        "At idle dusk will ask all eligible windows outside Keep open to close, then force remaining apps to exit after 60 seconds. Unsaved work can be lost."
-                    } else {
-                        "At idle dusk will ask all eligible windows outside Keep open to close. Save your work before stepping away."
-                    };
-                    if !Self::confirm(hw, "Start automation?", prompt) {
-                        return;
-                    }
-                }
+            ToggleDusk if !self.online => self.start_agent(),
+            ToggleDusk => {
                 self.cfg.enabled = !self.cfg.enabled;
                 changed = true
             }
-            21 => {
+            SetDelay => {
                 let options: Vec<_> = TIMES.iter().map(|m| format!("{m} min")).collect();
                 if let Some(i) = self.choose(
                     hw,
@@ -253,7 +285,8 @@ impl Screen {
                     changed = true
                 }
             }
-            22 => {
+            SetPlan => {
+                self.options = plans();
                 let mut options = vec!["Keep current power plan".to_string()];
                 options.extend(self.options.iter().map(|t| t.1.clone()));
                 if let Some(i) = self.choose(
@@ -274,22 +307,11 @@ impl Screen {
                     changed = true
                 }
             }
-            23 => {
-                self.tab = 1;
-                self.note.clear();
-            }
-            24 => {
-                if !self.cfg.force && !Self::confirm(hw,"Allow forced exit after 60 seconds?",
-                    "Apps outside Keep open that received a close request can be terminated, even if a save prompt is open. Unsaved work can be lost."){return;}
-                self.cfg.force = !self.cfg.force;
+            StayAwake => {
+                self.cfg.stay_awake = !self.cfg.stay_awake;
                 changed = true
             }
-            26 => {
-                self.tab = 2;
-                self.events = events();
-                self.note.clear();
-            }
-            37 => {
+            RestartTimer => {
                 let a = agent();
                 if !a.is_null() && PostMessageW(a, RESET, 0, 0) != 0 {
                     self.note("Idle timer restarted")
@@ -297,55 +319,69 @@ impl Screen {
                     self.note("Start dusk to reset the timer")
                 }
             }
-            38 => {
-                let _ = Command::new("notepad.exe")
-                    .arg(home().join("dusk.log"))
-                    .spawn();
+            AddGame => changed = self.add_game(hw),
+            RemoveGame(index) if index < self.cfg.extra.len() => {
+                self.cfg.extra.remove(index);
+                changed = true;
             }
-            40 => {
-                let mut names: Vec<_> = candidates()
-                    .iter()
-                    .map(|p| p.rsplit('\\').next().unwrap_or("").to_lowercase())
-                    .filter(|n| !self.cfg.extra.contains(n))
-                    .collect();
-                names.sort();
-                names.dedup();
-                if names.is_empty() {
-                    self.note("No other eligible windows found")
-                } else if let Some(i) = self.choose(hw, &names, None) {
-                    self.cfg.extra.push(names[i].clone());
-                    self.cfg.extra.sort();
-                    changed = true
-                }
-            }
-            41 => {
-                if let Some(i) = self.choose(hw, &self.cfg.extra, None) {
-                    self.cfg.extra.remove(i);
-                    changed = true
-                }
-            }
-            42 => {
-                self.events = events();
-                self.note("Activity refreshed")
+            PreviousPage => self.page = self.page.saturating_sub(1),
+            NextPage => self.page += 1,
+            FinishPaused | EnableDusk if finishing => {
+                self.cfg.enabled = id == EnableDusk;
+                self.cfg.onboarded = true;
+                self.tab = Tab::Exclusions;
+                changed = true;
             }
             _ => {}
         }
-        if changed {
-            if self.cfg.save().is_ok() {
-                let a = agent();
-                if !a.is_null() {
-                    PostMessageW(a, RELOAD, 0, 0);
-                }
-                self.note("Settings saved")
-            } else {
-                self.cfg = Settings::load();
-                self.note("Could not save settings")
-            }
+        if changed && self.cfg.onboarded {
+            self.save(previous, id);
+        } else if changed {
+            self.note.clear();
         }
-        self.hover = 0;
+        if !self.note.is_empty() {
+            SetTimer(hw, 1, 4010, None);
+        }
+        if self.tab != previous_tab
+            || finishing
+            || matches!(id, PreviousPage | NextPage | RemoveGame(_))
+        {
+            self.focus = NoAction;
+            self.keyboard = false;
+        }
+        self.hover = NoAction;
         InvalidateRect(hw, null(), 0);
     }
 }
+unsafe fn browse_game(hw: HWND) -> Result<Option<String>, &'static str> {
+    let mut path = vec![0_u16; 32768];
+    let mut dialog: OPENFILENAMEW = zeroed();
+    dialog.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
+    dialog.hwndOwner = hw;
+    dialog.lpstrTitle = w!("Choose the game's .exe file");
+    dialog.lpstrFilter = w!("Game programs (*.exe)\0*.exe\0");
+    dialog.lpstrFile = path.as_mut_ptr();
+    dialog.nMaxFile = path.len() as u32;
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    if GetOpenFileNameW(&mut dialog) == 0 {
+        return if CommDlgExtendedError() == 0 {
+            Ok(None)
+        } else {
+            Err("Could not open the file picker.")
+        };
+    }
+    let len = path.iter().position(|&c| c == 0).unwrap_or(path.len());
+    let chosen = String::from_utf16_lossy(&path[..len]).to_lowercase();
+    let name = chosen.rsplit('\\').next().unwrap_or("");
+    if name.len() >= 260 || !name.ends_with(".exe") {
+        return Err("Choose a game program ending in .exe.");
+    }
+    if protected(&chosen) {
+        return Err("This program is already protected.");
+    }
+    Ok(Some(name.to_owned()))
+}
+
 unsafe fn candidates() -> Vec<String> {
     unsafe extern "system" fn each(h: HWND, p: LPARAM) -> i32 {
         if IsWindowVisible(h) != 0
@@ -382,6 +418,9 @@ unsafe fn candidates() -> Vec<String> {
     out
 }
 unsafe extern "system" fn wnd(hw: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
+    if m == WM_ACTIVATE && a as u16 != WA_INACTIVE as u16 {
+        PostMessageW(hw, WM_APP, 0, 0);
+    }
     if m == WM_ERASEBKGND {
         return 1;
     }
@@ -415,22 +454,33 @@ fn main() {
             .min((rh - 34) as f32 / H)
             .min((rw - 34) as f32 / W)
             .max(0.65);
-        let mut s = Screen::new(k);
+        let mut s = Screen::new(
+            k,
+            if snapshot {
+                Settings::default()
+            } else {
+                Settings::load()
+            },
+        );
         if snapshot {
-            s.cfg = Settings {
-                enabled: true,
-
-                extra: vec!["downloads.exe".into(), "chat.exe".into()],
-
-                ..Default::default()
-            };
             s.online = true;
-            s.plan = "Balanced".into();
-            s.state = 0;
-            s.events.clear();
-            for (i, n) in ["overview", "keep-open"].iter().enumerate() {
-                s.tab = i;
-                draw::snapshot(&mut s, &format!("{n}.png"), 1.5);
+            draw::snapshot(&mut s, "onboarding.png", 1.5);
+            s.cfg.onboarded = true;
+            s.cfg.enabled = true;
+            s.cfg.extra = [
+                "aerolith.exe",
+                "emberquest.exe",
+                "moonharbor.exe",
+                "starlight.exe",
+            ]
+            .map(str::to_owned)
+            .into();
+            for (tab, name) in [
+                (Tab::Preferences, "settings.png"),
+                (Tab::Exclusions, "keep-open.png"),
+            ] {
+                s.tab = tab;
+                draw::snapshot(&mut s, name, 1.5);
             }
             GdiplusShutdown(token);
             return;
@@ -471,16 +521,18 @@ fn main() {
         DwmSetWindowAttribute(hw, 33, (&2i32 as *const i32).cast(), 4);
         ShowWindow(hw, SW_SHOWNORMAL);
         SetForegroundWindow(hw);
-        SetTimer(hw, 1, 1500, None);
         let mut msg: MSG = zeroed();
-        let mut pressed = 0;
+        let mut pressed = NoAction;
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             let x = msg.lParam as i16 as f32 / k;
             let y = (msg.lParam >> 16) as i16 as f32 / k;
             match msg.message {
                 WM_PAINT => s.paint(hw),
-                WM_TIMER => {
-                    if IsIconic(hw) == 0 && s.refresh() {
+                WM_APP | WM_TIMER => {
+                    if msg.message == WM_TIMER {
+                        KillTimer(hw, 1);
+                    }
+                    if s.refresh() {
                         InvalidateRect(hw, null(), 0);
                     }
                 }
@@ -488,7 +540,7 @@ fn main() {
                     let id = s.get(x, y);
                     SetCursor(LoadCursorW(
                         null_mut(),
-                        if id != 0 { IDC_HAND } else { IDC_ARROW },
+                        if id != NoAction { IDC_HAND } else { IDC_ARROW },
                     ));
                     if id != s.hover || s.keyboard {
                         s.hover = id;
@@ -498,38 +550,45 @@ fn main() {
                 }
                 WM_LBUTTONDOWN => {
                     pressed = s.get(x, y);
-                    if pressed == 0 && y < 66. {
+                    if pressed == NoAction && y < HEADER {
                         ReleaseCapture();
                         SendMessageW(hw, WM_NCLBUTTONDOWN, HTCAPTION as usize, 0);
                     }
                 }
                 WM_LBUTTONUP => {
-                    if pressed == s.get(x, y) && pressed != 0 {
+                    if pressed == s.get(x, y) && pressed != NoAction {
                         s.action(hw, pressed);
                     }
-                    pressed = 0;
+                    pressed = NoAction;
                 }
                 WM_KEYDOWN => match msg.wParam as u16 {
                     VK_ESCAPE => {
                         DestroyWindow(hw);
                     }
-                    VK_RETURN | VK_SPACE if s.keyboard => {
+                    VK_RETURN | VK_SPACE
+                        if s.keyboard
+                            && s.hits.iter().any(|h| h.0 == s.focus)
+                            && (msg.lParam & (1 << 30)) == 0 =>
+                    {
                         s.action(hw, s.focus);
                     }
                     VK_TAB | VK_LEFT | VK_RIGHT | VK_DOWN | VK_UP if !s.hits.is_empty() => {
                         let rev = GetKeyState(VK_SHIFT as i32) < 0
                             || matches!(msg.wParam as u16, VK_LEFT | VK_UP);
                         let n = s.hits.len();
-                        let i = s.hits.iter().position(|h| h.0 == s.focus).map_or(0, |i| {
-                            if rev {
-                                (i + n - 1) % n
-                            } else {
-                                (i + 1) % n
-                            }
-                        });
+                        let i = s.hits.iter().position(|h| h.0 == s.focus).map_or(
+                            if rev { n - 1 } else { 0 },
+                            |i| {
+                                if rev {
+                                    (i + n - 1) % n
+                                } else {
+                                    (i + 1) % n
+                                }
+                            },
+                        );
                         s.focus = s.hits[i].0;
                         s.keyboard = true;
-                        s.hover = 0;
+                        s.hover = NoAction;
                         InvalidateRect(hw, null(), 0);
                     }
                     _ => {}

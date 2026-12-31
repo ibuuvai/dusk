@@ -9,7 +9,7 @@ use windows_sys::{
     Win32::{Foundation::LocalFree, Storage::FileSystem::*, System::Power::*},
 };
 pub const RELOAD: u32 = 0x8050;
-pub const STATUS: u32 = 0x8051;
+#[allow(dead_code)]
 pub const RESET: u32 = 0x8054;
 pub const TIMES: [u32; 7] = [5, 10, 15, 20, 30, 45, 60];
 pub fn protected(path: &str) -> bool {
@@ -41,9 +41,21 @@ pub fn protected(path: &str) -> bool {
         || env::var("SystemRoot")
             .is_ok_and(|root| path.starts_with(&format!("{}\\", root.to_lowercase())))
 }
+pub fn portable() -> Option<PathBuf> {
+    let path = env::current_exe().ok()?;
+    let folder = path.parent()?;
+    folder
+        .join("portable.flag")
+        .is_file()
+        .then(|| folder.join("data"))
+}
 pub fn home() -> PathBuf {
+    if let Some(folder) = portable() {
+        return folder;
+    }
     PathBuf::from(env::var_os("LOCALAPPDATA").expect("user profile")).join("dusk-idle")
 }
+#[allow(dead_code)]
 pub fn active() -> Option<GUID> {
     unsafe {
         let mut ptr = null_mut();
@@ -115,7 +127,8 @@ pub fn plans() -> Vec<(String, String)> {
 pub struct Settings {
     pub enabled: bool,
     pub minutes: u32,
-    pub force: bool,
+    pub onboarded: bool,
+    pub stay_awake: bool,
     pub idle: String,
     pub extra: Vec<String>,
 }
@@ -124,7 +137,8 @@ impl Default for Settings {
         Self {
             enabled: false,
             minutes: 30,
-            force: false,
+            onboarded: false,
+            stay_awake: false,
             idle: String::new(),
             extra: vec![],
         }
@@ -149,7 +163,8 @@ impl Settings {
             match k {
                 "enabled" => c.enabled = b,
                 "minutes" => c.minutes = v.parse().ok().filter(|m| TIMES.contains(m)).unwrap_or(30),
-                "force" => c.force = b,
+                "onboarded" => c.onboarded = b,
+                "stay_awake" => c.stay_awake = b,
                 "idle" if parse_id(v).is_some() => c.idle = v.into(),
                 "keep" if !v.is_empty() && v.len() < 260 && !v.contains(['\\', '/']) => {
                     let n = v.to_lowercase();
@@ -170,8 +185,12 @@ impl Settings {
         fs::create_dir_all(&h)?;
         let tmp = h.join(format!("dusk-{}.tmp", std::process::id()));
         let mut data = format!(
-            "enabled={}\nminutes={}\nforce={}\nidle={}\n",
-            self.enabled as u8, self.minutes, self.force as u8, self.idle
+            "enabled={}\nminutes={}\nonboarded={}\nstay_awake={}\nidle={}\n",
+            self.enabled as u8,
+            self.minutes,
+            self.onboarded as u8,
+            self.stay_awake as u8,
+            self.idle
         );
         for n in &self.extra {
             data.push_str(&format!("keep={n}\n"))
@@ -202,7 +221,7 @@ mod tests {
     #[test]
     fn clean_install_cannot_close_apps() {
         let c = Settings::parse("");
-        assert!(!c.enabled && !c.force);
+        assert!(!c.enabled && !c.onboarded && !c.stay_awake);
     }
     #[test]
     fn bounds() {

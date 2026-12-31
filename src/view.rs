@@ -1,385 +1,446 @@
 use super::*;
+
+const LEFT: f32 = 24.;
+const RIGHT: f32 = W - LEFT;
+const WIDTH: f32 = RIGHT - LEFT;
+const MUTED: u32 = 0x90909f;
+const HOVER: u32 = 0x2a2a31;
+const PRIMARY_TEXT: u32 = 0x341e19;
+
 impl Screen {
     pub fn draw(&mut self, g: &Paint) {
         self.hits.clear();
-        g.logo(42., 32.);
-        g.text("dusk", 62., 31., 105., 29., INK, 2, 0);
-        for (i, (x, w, name)) in [
-            (228., 100., "overview"),
-            (337., 106., "keep open"),
-            (452., 89., "activity"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let sel = self.tab == i;
-            let h = self.hit(10 + i, x, 13., w, 38.);
-            if sel || h {
-                g.rect(x, 14., w, 36., 12., if sel { 0x302637 } else { CARD });
-            }
-            g.text(
-                name,
-                x,
-                31.,
-                w,
-                15.,
-                if sel {
-                    PEACH
-                } else if h {
-                    INK
-                } else {
-                    SUB
-                },
-                1,
-                1,
-            );
+        self.header(g);
+        if !self.cfg.onboarded {
+            self.setup(g);
+        } else if self.tab == Tab::Exclusions {
+            self.games(g);
+        } else {
+            self.settings(g);
         }
-        for (id, x, ch) in [(1, 720., "\u{e921}"), (2, 761., "\u{e8bb}")] {
-            if self.hit(id, x - 18., 12., 36., 36.) {
+        self.chrome(g);
+
+        if self.keyboard {
+            if let Some(&(_, x, y, w, h)) = self.hits.iter().find(|r| r.0 == self.focus) {
+                g.outline(x - 2., y - 2., w + 4., h + 4., 7., PEACH);
+            }
+        }
+    }
+
+    fn chrome(&mut self, g: &Paint) {
+        for (id, x, icon) in [
+            (Minimize, W - 62., "\u{e921}"),
+            (ClosePanel, W - 24., "\u{e8bb}"),
+        ] {
+            let hover = self.hit(id, x - 17., 10., 34., 32.);
+            if hover {
                 g.rect(
-                    x - 18.,
-                    12.,
-                    36.,
-                    36.,
-                    9.,
-                    if id == 2 { 0x923e54 } else { LINE },
+                    x - 17.,
+                    10.,
+                    34.,
+                    32.,
+                    5.,
+                    if id == ClosePanel { 0xc94049 } else { HOVER },
                 );
             }
-            g.icon(ch, x, 30., 13., INK);
+            g.icon(icon, x, 26., 12., if hover { INK } else { SUB });
         }
-        match self.tab {
-            0 => self.overview(g),
-            1 => self.keep(g),
-            _ => self.activity(g),
+    }
+
+    fn header(&mut self, g: &Paint) {
+        g.logo(34., 25.);
+        g.text("dusk", 51., 24., 61., 20., INK, 2, 0);
+        g.line(0., HEADER, W, HEADER, LINE, 1.);
+        if !self.cfg.onboarded {
+            return;
         }
-        g.line(27., 590., 773., 590., LINE, 1.);
-        if !self.note.is_empty() {
-            g.bold(&self.note, 26., 612., 490., 13., PEACH);
-        } else {
-            g.icon("\u{e7fc}", 36., 613., 14., SUB);
-            g.label(
-                concat!(
-                    "dusk ",
-                    env!("CARGO_PKG_VERSION"),
-                    "   /   by dusk contributors"
-                ),
-                51.,
-                612.,
-                425.,
-                13.,
-                SUB,
-            );
+        g.line(115., 17., 115., 35., LINE, 1.);
+        for (tab, x, w, icon, name) in [
+            (Tab::Exclusions, 132., 112., "\u{e7fc}", "Exclusions"),
+            (Tab::Preferences, 252., 100., "\u{e713}", "Settings"),
+        ] {
+            let hover = self.hit(Navigate(tab), x, 10., w, 32.);
+            let active = self.tab == tab;
+            if hover {
+                g.rect(x, 10., w, 32., 5., HOVER);
+            }
+            if active {
+                g.rect(x + 9., HEADER - 2., w - 18., 2., 1., PEACH);
+            }
+            let color = if active || hover { INK } else { SUB };
+            g.icon(icon, x + 18., 26., 15., if active { PEACH } else { color });
+            g.bold(name, x + 30., 25., w - 31., 13.5, color);
         }
-        if self.tab == 0 {
-            let h = self.hit(37, 602., 594., 176., 36.);
-            let col = if h { PEACH } else { SUB };
-            g.icon("\u{e72c}", 631., 613., 13., col);
-            g.text("restart idle timer", 641., 612., 134., 13.5, col, 1, 1);
-        } else {
-            let h = self.hit(38, 640., 594., 136., 36.);
+        let hovered = self.hit(ToggleDusk, 443., 10., 105., 32.);
+        if self.online {
+            let label = if self.cfg.enabled {
+                "Enabled"
+            } else {
+                "Paused"
+            };
             g.text(
-                "open log file   ↗",
-                640.,
-                612.,
-                136.,
-                13.5,
-                if h { PEACH } else { SUB },
+                label,
+                443.,
+                25.,
+                61.,
+                13.,
+                if hovered { INK } else { SUB },
                 1,
                 2,
             );
-        }
-        if self.keyboard {
-            if let Some(r) = self.hits.iter().find(|r| r.0 == self.focus) {
-                g.line(
-                    r.1 + 5.,
-                    r.2 + r.4 - 2.,
-                    r.1 + r.3 - 5.,
-                    r.2 + r.4 - 2.,
-                    LILAC,
-                    2.,
-                );
-            }
-        }
-    }
-    fn overview(&mut self, g: &Paint) {
-        g.hero(&self.sky);
-        let enabled = self.cfg.enabled && self.online;
-        let sleep = self.state & 65536 != 0;
-        let state = if !self.online {
-            "offline"
-        } else if !enabled {
-            "paused"
-        } else if sleep {
-            "idle"
+            g.toggle(511., 26., self.cfg.enabled, hovered);
         } else {
-            "awake"
+            g.rect(443., 10., 105., 32., 5., if hovered { HOVER } else { CARD });
+            g.text("Start dusk", 443., 25., 105., 13., PEACH, 1, 1);
+        }
+        g.line(562., 17., 562., 35., LINE, 1.);
+    }
+
+    fn button(
+        &mut self,
+        g: &Paint,
+        id: Action,
+        caption: &str,
+        x: f32,
+        y: f32,
+        width: f32,
+        primary: bool,
+    ) {
+        let hover = self.hit(id, x, y - 17., width, 34.);
+        let (fill, text) = if primary {
+            (if hover { 0xffc4aa } else { PEACH }, PRIMARY_TEXT)
+        } else {
+            (if hover { 0x393943 } else { 0x292930 }, INK)
         };
-        let color = if enabled { MINT } else { PEACH };
-        g.dot(55., 103., 4., color);
-        g.bold(
-            if !self.online {
-                "helper offline"
-            } else if enabled {
-                "automation on"
-            } else {
-                "automation paused"
-            },
-            66.,
-            102.,
-            210.,
-            14.,
-            color,
-        );
-        g.text(state, 41., 143., 320., 46., INK, 2, 0);
-        g.label(&self.plan, 49., 180., 311., 15., 0xe2dcea);
-        let h = self.hit(20, 51., 203., 133., 34.);
-        g.rect(51., 203., 133., 34., 11., if h { 0xffc9ac } else { PEACH });
-        g.icon(
-            if enabled { "\u{e769}" } else { "\u{e768}" },
-            73.,
-            220.,
-            13.,
-            0x271625,
-        );
+        g.rect(x, y - 17., width, 34., 6., fill);
+        if !primary {
+            g.outline(x, y - 17., width, 34., 6., 0x42424c);
+        }
+        let offset = if id == AddGame {
+            g.icon("\u{e710}", x + 20., y, 13., text);
+            18.
+        } else {
+            0.
+        };
         g.text(
-            if !self.online {
-                "start dusk"
-            } else if enabled {
-                "pause"
-            } else {
-                "resume"
-            },
-            85.,
-            219.,
-            83.,
-            15.,
-            0x271625,
-            2,
+            caption,
+            x + offset,
+            y - 1.,
+            width - offset,
+            13.5,
+            text,
+            1,
             1,
         );
-        g.card(24., 274., 438., 300.);
-        g.bold("idle settings", 43., 301., 240., 19., INK);
-        for (i, (ch, label)) in [
-            ("\u{e823}", "idle after"),
-            ("\u{e945}", "idle power plan"),
-            ("\u{e73e}", "keep open"),
-            ("\u{e740}", "force exit after 60s"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let y = 355. + i as f32 * 61.;
-            let h = self.hit(21 + i, 37., y - 22., 412., 44.);
-            if h {
-                g.rect(37., y - 22., 412., 44., 9., 0x262332);
-            }
-            if i != 0 {
-                g.line(46., y - 30., 439., y - 30., LINE, 1.);
-            }
-            g.icon(ch, 56., y, 17., LILAC);
-            let sub = i == 3 && self.cfg.force;
-            g.label(
-                label,
-                76.,
-                if sub { y - 8. } else { y - 1. },
-                307.,
-                15.,
-                INK,
-            );
-            if sub {
-                g.label("unsaved work can be lost", 76., y + 10., 319., 11.8, SUB);
-            }
-            if i < 2 {
-                let text = if i == 0 {
-                    format!("{} min", self.cfg.minutes)
-                } else {
-                    self.options
-                        .iter()
-                        .find(|t| t.0 == self.cfg.idle)
-                        .map(|t| t.1.clone())
-                        .unwrap_or(if self.cfg.idle.is_empty() {
-                            "no change".into()
-                        } else {
-                            "unavailable".into()
-                        })
-                };
-                let w = if i == 0 { 97. } else { 194. };
-                g.rect(440. - w, y - 16., w, 32., 9., 0x302c3d);
-                g.text(&text, 445. - w, y - 1., w - 35., 13.5, INK, 1, 1);
-                g.icon("\u{e70d}", 422., y, 11., SUB);
-            } else if i == 2 {
-                let count = self.cfg.extra.len();
-                g.text(
-                    &format!("{count} {}", if count == 1 { "app" } else { "apps" }),
-                    283.,
-                    y - 1.,
-                    121.,
-                    14.,
-                    PEACH,
-                    1,
-                    2,
-                );
-                g.icon("\u{e72a}", 422., y, 13., PEACH);
-            } else {
-                g.toggle(398., y, self.cfg.force, h)
-            }
-        }
-        g.card(478., 274., 298., 300.);
-        g.bold("while away", 497., 301., 215., 19., INK);
-        for (i, (ic, title, hint)) in [
-            (
-                "\u{e823}",
-                format!("after {} minutes", self.cfg.minutes),
-                "One minute warning before idle",
-            ),
-            (
-                "\u{e8a7}",
-                "close other windows".to_string(),
-                if self.cfg.force {
-                    "Force remaining apps after 60s"
-                } else {
-                    "Leave your keep list running"
-                },
-            ),
-            (
-                "\u{e72c}",
-                "on your return".to_string(),
-                if self.cfg.idle.is_empty() {
-                    "Restart the idle timer"
-                } else {
-                    "Restore the previous plan"
-                },
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let y = 354. + i as f32 * 62.;
-            g.rect(500., y - 17., 34., 34., 11., 0x322c43);
-            g.icon(ic, 517., y, 16., LILAC);
-            g.bold(&title, 544., y - 11., 216., 15., INK);
-            g.label(hint, 544., y + 10., 216., 12.6, SUB);
-        }
-        let h = self.hit(26, 498., 522., 258., 36.);
-        g.rect(
-            498.,
-            522.,
-            258.,
-            36.,
-            10.,
-            if h { 0x433244 } else { 0x302637 },
-        );
-        g.bold("view activity", 510., 539., 211., 14., PEACH);
-        g.icon("\u{e72a}", 734., 540., 13., PEACH);
     }
-    fn keep(&mut self, g: &Paint) {
-        g.text("keep open", 25., 97., 480., 31., INK, 2, 0);
+
+    fn dropdown(&mut self, g: &Paint, id: Action, y: f32, width: f32, value: &str) {
+        let x = RIGHT - width - 16.;
+        let hover = self.hit(id, x, y - 16., width, 32.);
+        g.rect(
+            x,
+            y - 16.,
+            width,
+            32.,
+            5.,
+            if hover { 0x34343e } else { 0x27272e },
+        );
+        g.outline(
+            x,
+            y - 16.,
+            width,
+            32.,
+            5.,
+            if hover { 0x575761 } else { 0x404049 },
+        );
+        g.label(value, x + 9., y - 1., width - 39., 13., INK);
+        g.icon("\u{e70d}", x + width - 17., y, 11., SUB);
+    }
+
+    fn preferences(&mut self, g: &Paint, first: f32, step: f32) {
+        let timer = first;
+        let power = first + step;
+        let awake = power + step;
+        let include = !self.cfg.onboarded;
+        let rows = if include { 4. } else { 3. };
+        g.card(LEFT, first - step / 2., WIDTH, step * rows);
+        for (y, icon, title, desc) in [
+            (
+                timer,
+                "\u{e916}",
+                "Idle delay",
+                "How long to wait without input.",
+            ),
+            (
+                power,
+                "\u{e945}",
+                "Idle power plan",
+                "Your usual plan returns when you’re back.",
+            ),
+            (
+                awake,
+                "\u{e708}",
+                "Prevent automatic sleep",
+                "Keep this PC awake while dusk is enabled.",
+            ),
+        ] {
+            if y != first {
+                g.line(
+                    LEFT + 1.,
+                    y - step / 2.,
+                    RIGHT - 1.,
+                    y - step / 2.,
+                    LINE,
+                    1.,
+                );
+            }
+            g.icon(icon, LEFT + 27., y, 18., LILAC);
+            g.bold(title, LEFT + 48., y - 10., 310., 14., INK);
+            g.label(desc, LEFT + 48., y + 10., 325., 12.5, SUB);
+        }
+        self.dropdown(
+            g,
+            SetDelay,
+            timer,
+            128.,
+            &format!("{} minutes", self.cfg.minutes),
+        );
+        let plan = if self.cfg.idle.is_empty() {
+            "Keep current power plan".to_owned()
+        } else {
+            self.options
+                .iter()
+                .find(|o| o.0 == self.cfg.idle)
+                .map(|o| o.1.clone())
+                .unwrap_or_else(|| "Plan unavailable".into())
+        };
+        self.dropdown(g, SetPlan, power, 196., &plan);
+        let hover = self.hit(StayAwake, RIGHT - 64., awake - 17., 52., 34.);
+        g.toggle(RIGHT - 51., awake, self.cfg.stay_awake, hover);
+        if include {
+            let y = awake + step;
+            g.line(
+                LEFT + 1.,
+                y - step / 2.,
+                RIGHT - 1.,
+                y - step / 2.,
+                LINE,
+                1.,
+            );
+            g.icon("\u{e7fc}", LEFT + 27., y, 18., LILAC);
+            g.bold("Games to keep open", LEFT + 48., y - 10., 310., 14., INK);
+            let desc = match self.cfg.extra.as_slice() {
+                [] => "Optional. You can add games later.".into(),
+                [name] => name.clone(),
+                names => format!("{} games excluded", names.len()),
+            };
+            g.label(&desc, LEFT + 48., y + 10., 340., 12.5, SUB);
+            self.button(g, AddGame, "Add game", RIGHT - 128., y, 112., false);
+        }
+    }
+
+    fn setup(&mut self, g: &Paint) {
+        g.bold("Welcome to dusk", LEFT - 2., 86., WIDTH, 23., INK);
         g.label(
-            "Everything else with an eligible window gets a close request at idle.",
-            26.,
-            136.,
-            710.,
-            15.,
+            "When you step away, dusk asks supported games to close. Launchers stay open.",
+            LEFT - 1.,
+            117.,
+            WIDTH,
+            13.5,
             SUB,
         );
-        let h = self.hit(40, 629., 89., 146., 38.);
-        g.rect(629., 89., 146., 38., 11., if h { 0xffc9ac } else { PEACH });
-        g.text("+   add app", 629., 107., 146., 15., BG, 2, 1);
-        g.card(24., 166., 752., 408.);
-        g.bold(
-            &format!("protected apps   ·   {}", self.cfg.extra.len()),
-            44.,
-            195.,
-            370.,
-            18.,
-            INK,
+        self.preferences(g, 171., 62.);
+        if self.note.is_empty() {
+            g.icon("\u{e946}", LEFT + 9., 412., 14., PEACH);
+            g.label(
+                "Save before you leave. Some games quit without a prompt.",
+                LEFT + 24.,
+                411.,
+                WIDTH - 24.,
+                13.,
+                INK,
+            );
+        } else {
+            g.label(&self.note, LEFT, 411., WIDTH, 13., PEACH);
+        }
+        self.button(
+            g,
+            FinishPaused,
+            "Finish paused",
+            RIGHT - 251.,
+            449.,
+            124.,
+            false,
         );
-        g.line(47., 223., 754., 223., LINE, 1.);
+        self.button(g, EnableDusk, "Enable dusk", RIGHT - 115., 449., 115., true);
+    }
+
+    fn settings(&mut self, g: &Paint) {
+        g.bold("Idle settings", LEFT - 2., 89., WIDTH, 23., INK);
+        g.label(
+            "dusk warns you one minute before asking supported games to close.",
+            LEFT - 1.,
+            119.,
+            WIDTH,
+            13.5,
+            SUB,
+        );
+        self.preferences(g, 185., 80.);
+        if self.cfg.enabled && self.online {
+            self.button(
+                g,
+                RestartTimer,
+                "Restart idle timer",
+                RIGHT - 153.,
+                424.,
+                153.,
+                false,
+            );
+        }
+        let text = if self.note.is_empty() {
+            "Changes are saved automatically."
+        } else {
+            &self.note
+        };
+        g.label(
+            text,
+            LEFT - 1.,
+            423.,
+            WIDTH - 167.,
+            13.,
+            if self.note.is_empty() { SUB } else { PEACH },
+        );
+    }
+
+    fn games(&mut self, g: &Paint) {
+        g.bold("Games to keep open", LEFT - 2., 89., WIDTH - 120., 23., INK);
+        g.label(
+            "dusk always leaves these games running.",
+            LEFT - 1.,
+            119.,
+            WIDTH - 120.,
+            13.5,
+            SUB,
+        );
+
         if self.cfg.extra.is_empty() {
-            g.icon("\u{e73e}", 400., 333., 34., LILAC);
-            g.text("Your list is empty", 100., 378., 600., 20., INK, 1, 1);
+            g.card(LEFT, 147., WIDTH, 280.);
+            avatar(g, "empty", W / 2., 221., 2.);
+            g.text("No exclusions yet", LEFT, 274., WIDTH, 16., INK, 1, 1);
             g.text(
-                "Open an app, then choose add app to keep it running.",
-                80.,
-                413.,
-                640.,
-                15.,
+                "Pick a running game or browse for its .exe file.",
+                LEFT,
+                300.,
+                WIDTH,
+                13.5,
                 SUB,
                 0,
                 1,
             );
+            self.button(g, AddGame, "Add game", W / 2. - 56., 349., 112., true);
         } else {
-            let h = self.hit(41, 598., 177., 154., 37.);
-            g.text(
-                "remove app  ▾",
-                598.,
-                194.,
-                154.,
-                14.,
-                if h { INK } else { PEACH },
-                1,
-                2,
-            );
-            for (i, n) in self.cfg.extra.iter().take(12).enumerate() {
-                let x = 48. + (i % 2) as f32 * 357.;
-                let y = 253. + (i / 2) as f32 * 48.;
-                g.rect(x, y - 16., 32., 32., 9., 0x322c43);
-                g.icon("\u{e73e}", x + 16., y, 15., MINT);
-                g.label(
-                    &if i == 11 && self.cfg.extra.len() > 12 {
-                        format!("{} more in remove app", self.cfg.extra.len() - 11)
-                    } else {
-                        n.clone()
-                    },
-                    x + 44.,
-                    y - 1.,
-                    296.,
+            self.button(g, AddGame, "Add game", RIGHT - 112., 102., 112., true);
+            let pages = self.cfg.extra.len().div_ceil(GAMES_PER_PAGE);
+            self.page = self.page.min(pages - 1);
+            let first = self.page * GAMES_PER_PAGE;
+            let end = (first + GAMES_PER_PAGE).min(self.cfg.extra.len());
+            let row_height = 47.;
+            g.card(LEFT, 147., WIDTH, (end - first) as f32 * row_height);
+            for i in first..end {
+                let top = 147. + (i - first) as f32 * row_height;
+                let y = top + row_height / 2.;
+                if i > first {
+                    g.line(LEFT + 1., top, RIGHT - 1., top, LINE, 1.);
+                }
+                let name = &self.cfg.extra[i];
+                avatar(g, name, LEFT + 30., y, 1.);
+                g.bold(name, LEFT + 55., y - 1., WIDTH - 112., 14., INK);
+                let hover = self.hit(RemoveGame(i), RIGHT - 44., y - 15., 30., 30.);
+                if hover {
+                    g.rect(RIGHT - 44., y - 15., 30., 30., 5., 0x42282f);
+                }
+                g.icon(
+                    "\u{e74d}",
+                    RIGHT - 29.,
+                    y,
                     15.,
-                    INK,
+                    if hover { 0xff9ca7 } else { SUB },
                 );
             }
-        }
-        g.label(
-            "Matches by executable name. System windows are excluded automatically.",
-            44.,
-            544.,
-            701.,
-            13.,
-            SUB,
-        );
-    }
-    fn activity(&mut self, g: &Paint) {
-        g.text("activity", 25., 99., 460., 31., INK, 2, 0);
-        g.label(
-            "Recent idle sessions on this PC.",
-            26.,
-            139.,
-            570.,
-            15.,
-            SUB,
-        );
-        let h = self.hit(42, 650., 101., 124., 36.);
-        g.rect(650., 101., 124., 36., 10., if h { LINE } else { CARD });
-        g.text("↻   refresh", 650., 118., 124., 14., INK, 1, 1);
-        g.card(24., 170., 752., 403.);
-        if self.events.is_empty() {
-            g.label("No activity recorded yet.", 50., 211., 580., 16., SUB);
-        }
-        for (i, (stamp, msg)) in self.events.iter().take(8).enumerate() {
-            let y = 196. + i as f32 * 49.8;
-            if i != 0 {
-                g.line(46., y - 25., 753., y - 25., LINE, 1.);
+            if pages > 1 {
+                g.text(
+                    &format!("{} / {pages}", self.page + 1),
+                    RIGHT - 95.,
+                    454.,
+                    65.,
+                    13.,
+                    SUB,
+                    1,
+                    1,
+                );
+                for (id, x, icon, available) in [
+                    (PreviousPage, RIGHT - 111., "\u{e76b}", self.page > 0),
+                    (NextPage, RIGHT - 15., "\u{e76c}", self.page + 1 < pages),
+                ] {
+                    let color = if !available {
+                        0x51515c
+                    } else if self.hit(id, x - 15., 440., 30., 30.) {
+                        PEACH
+                    } else {
+                        INK
+                    };
+                    g.icon(icon, x, 455., 12., color);
+                }
             }
-            let col = if msg.contains("alert") {
-                PEACH
-            } else if msg.contains("Idle") {
-                LILAC
-            } else {
-                MINT
-            };
-            g.dot(52., y, 4., col);
-            g.label(stamp, 68., y - 1., 153., 13., SUB);
-            g.label(msg, 221., y - 1., 530., 14., INK);
         }
+        let hint = if self.note.is_empty() {
+            "Exclusions apply to every game with the same .exe name."
+        } else {
+            &self.note
+        };
+        let width = if self.cfg.extra.len() > GAMES_PER_PAGE {
+            WIDTH - 135.
+        } else {
+            WIDTH
+        };
+        g.label(
+            hint,
+            LEFT - 1.,
+            454.,
+            width,
+            13.,
+            if self.note.is_empty() { MUTED } else { PEACH },
+        );
     }
+}
+
+// Local pixel art keeps the list recognisable without opening any game files.
+fn avatar(g: &Paint, name: &str, x: f32, y: f32, k: f32) {
+    let seed = name
+        .bytes()
+        .fold(0_u8, |n, c| n.wrapping_mul(31).wrapping_add(c));
+    let (fill, ink, pixels) = match seed % 4 {
+        0 => (
+            0x39304c,
+            0xc6abff,
+            [0x022, 0x014, 0x07c, 0x0d6, 0x1ff, 0x155, 0x082],
+        ),
+        1 => (
+            0x263c39,
+            0x8fe2bd,
+            [0x038, 0x07c, 0x0fe, 0x092, 0x0fe, 0x07c, 0x0aa],
+        ),
+        2 => (
+            0x47312e,
+            0xffb691,
+            [0x0c6, 0x1ef, 0x1ff, 0x1ff, 0x0fe, 0x07c, 0x038],
+        ),
+        _ => (
+            0x27384d,
+            0x91c7ff,
+            [0x010, 0x038, 0x038, 0x07c, 0x0d6, 0x1ff, 0x111],
+        ),
+    };
+    g.rect(x - 15. * k, y - 15. * k, 30. * k, 30. * k, 6. * k, fill);
+    g.pixels(x, y, k, &pixels, ink);
 }

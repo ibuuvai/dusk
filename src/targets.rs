@@ -1,9 +1,7 @@
 use super::*;
+use libraries::Libraries;
 use std::collections::HashMap;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
-fn name(path: &str) -> &str {
-    path.rsplit('\\').next().unwrap_or("")
-}
 struct Handle(HANDLE);
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -30,28 +28,12 @@ unsafe fn inspect(pid: u32) -> Option<(Handle, String)> {
 }
 struct Target {
     handle: Handle,
-    file: String,
-    force_allowed: bool,
     pid: u32,
     windows: Vec<HWND>,
 }
 impl Target {
     fn alive(&self) -> bool {
         unsafe { WaitForSingleObject(self.handle.0, 0) == WAIT_TIMEOUT }
-    }
-    fn force(&self) -> bool {
-        if !self.force_allowed || !self.alive() {
-            return false;
-        }
-        // Keep the original process handle until the pass ends, preventing PID reuse.
-        unsafe {
-            let h = OpenProcess(PROCESS_TERMINATE, 0, self.pid);
-            if h.is_null() {
-                return false;
-            }
-            let guard = Handle(h);
-            self.alive() && TerminateProcess(guard.0, 1) != 0
-        }
     }
     fn request(&self) -> usize {
         let mut count = 0;
@@ -94,7 +76,7 @@ unsafe extern "system" fn collect(hw: HWND, param: LPARAM) -> i32 {
     data.entry(id).or_default().push((hw, ordinary));
     1
 }
-unsafe fn find(cfg: &Settings) -> Vec<Target> {
+unsafe fn find(cfg: &Settings, libraries: &Libraries) -> Vec<Target> {
     let mut windows: HashMap<u32, Vec<(HWND, bool)>> = HashMap::new();
     EnumWindows(Some(collect), (&mut windows as *mut _) as isize);
     let mut out = Vec::new();
@@ -113,15 +95,10 @@ unsafe fn find(cfg: &Settings) -> Vec<Target> {
         let Some((handle, file)) = inspect(pid) else {
             continue;
         };
-        #[cfg(test)]
-        if std::path::Path::new(&file).parent()
-            != Some(std::path::Path::new(
-                &dir().join("fixtures").to_string_lossy().to_lowercase(),
-            ))
-        {
+        if cfg.keeps(&file) {
             continue;
         }
-        if cfg.keeps(&file) {
+        if libraries.source(&file).is_none() {
             continue;
         }
         let list: Vec<HWND> = list.into_iter().filter(|x| x.1).map(|x| x.0).collect();
@@ -130,8 +107,6 @@ unsafe fn find(cfg: &Settings) -> Vec<Target> {
         }
         out.push(Target {
             handle,
-            file,
-            force_allowed: cfg.force,
             pid,
             windows: list,
         });
@@ -139,62 +114,22 @@ unsafe fn find(cfg: &Settings) -> Vec<Target> {
     out
 }
 
-pub fn preview() {
-    for t in unsafe { find(&Settings::load()) } {
-        println!(
-            "{} (pid {}) force eligible: {}",
-            name(&t.file),
-            t.pid,
-            t.force_allowed
-        );
+pub fn close_games(cfg: &Settings, input: &mut Input) {
+    if !cfg.enabled || !cfg.onboarded || !input.still() {
+        return;
+    }
+    request_games(cfg, input, &Libraries::load());
+}
+
+fn request_games(cfg: &Settings, input: &mut Input, libraries: &Libraries) {
+    for game in unsafe { find(cfg, libraries) } {
+        if !input.still() {
+            break;
+        }
+        game.request();
     }
 }
-pub struct Pass {
-    items: Vec<Target>,
-    due: Instant,
-}
-impl Pass {
-    pub fn begin(cfg: &Settings, pad: &mut Input) -> Option<Self> {
-        if !cfg.enabled {
-            return None;
-        }
-        let mut items = unsafe { find(cfg) };
-        items.retain(|t| {
-            if !pad.still() || !t.alive() {
-                return false;
-            }
-            let sent = t.request();
-            if sent > 0 {
-                log(&format!(
-                    "Close requested for {} ({sent} windows)",
-                    name(&t.file)
-                ));
-            }
-            sent > 0 && t.force_allowed
-        });
-        if items.is_empty() {
-            return None;
-        }
-        Some(Self {
-            items,
-            due: Instant::now() + Duration::from_secs(60),
-        })
-    }
-    pub fn advance(&mut self, pad: &mut Input) -> bool {
-        if Instant::now() < self.due {
-            return false;
-        }
-        for t in &self.items {
-            if !pad.still() {
-                break;
-            }
-            if t.alive() {
-                log(&format!("Force close {}: {}", name(&t.file), t.force()));
-            }
-        }
-        true
-    }
-}
+
 #[cfg(test)]
 #[path = "cases.rs"]
 mod cases;

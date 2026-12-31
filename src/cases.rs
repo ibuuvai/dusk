@@ -1,8 +1,10 @@
 use super::*;
 use std::{
+    fs,
     os::windows::process::CommandExt,
     process::{Child, Stdio},
     thread,
+    time::{Duration, Instant},
 };
 #[test]
 fn protected() {
@@ -69,19 +71,23 @@ impl Drop for Children {
     }
 }
 #[test]
-fn isolated_exit_pass() {
-    let path = dir().join("fixtures");
-    fs::create_dir_all(&path).unwrap();
+fn isolated_game_exit() {
+    let root = dir().join(format!("fixtures-{}", std::process::id()));
+    let games = root.join("games");
+    let desktop = root.join("desktop");
+    for folder in [&games, &desktop] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let libraries = Libraries::fixture(&games);
     let mut jobs = Children(Vec::new());
-    for (name, mode) in [
-        ("Player", "normal"),
-        ("Renderer", "refuse"),
-        ("Messenger", "normal"),
-        ("Editor", "refuse"),
-        ("downloader", "normal"),
+    for (folder, name, mode) in [
+        (&games, "Player", "normal"),
+        (&games, "Renderer", "refuse"),
+        (&games, "ExcludedGame", "normal"),
+        (&desktop, "Editor", "normal"),
+        (&games, "qbittorrent", "normal"),
     ] {
-        let file = path.join(format!("{name}.exe"));
-        let _ = fs::remove_file(file.with_extension("requested"));
+        let file = folder.join(format!("{name}.exe"));
         fs::copy(env::current_exe().unwrap(), &file).unwrap();
         jobs.0.push(
             Command::new(file)
@@ -93,57 +99,62 @@ fn isolated_exit_pass() {
                 .unwrap(),
         );
     }
-    let mut cfg = Settings {
+    let cfg = Settings {
         enabled: true,
-        force: true,
-        extra: vec!["messenger.exe".into(), "downloader.exe".into()],
+        onboarded: true,
+        extra: vec!["excludedgame.exe".into()],
         ..Default::default()
     };
-    let mut ready = false;
-    for _ in 0..40 {
-        let t = unsafe { find(&cfg) };
-        if t.len() == 3 && t.iter().all(|x| !x.windows.is_empty()) {
-            ready = true;
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let candidates = unsafe { find(&cfg, &libraries) };
+        if candidates.len() == 2 {
+            assert!(candidates
+                .iter()
+                .all(|t| [jobs.0[0].id(), jobs.0[1].id()].contains(&t.pid)));
             break;
         }
+        assert!(
+            Instant::now() < until,
+            "Expected game windows did not appear"
+        );
         thread::sleep(Duration::from_millis(50));
     }
-    assert!(ready);
-    let mut pad = Input::new();
-    pad.pretend_idle();
-    cfg.enabled = false;
-    assert!(Pass::begin(&cfg, &mut pad).is_none());
-    assert!(!path.join("Player.requested").exists());
-    cfg.enabled = true;
-    cfg.force = false;
-    assert!(unsafe { find(&cfg) }.iter().all(|t| !t.force_allowed));
-    cfg.force = true;
-    let mut pass = Pass::begin(&cfg, &mut pad).unwrap();
-    assert_eq!(pass.items.len(), 3);
-    assert!(pass
-        .items
-        .iter()
-        .all(|x| jobs.0.iter().any(|j| j.id() == x.pid)));
-
-    thread::sleep(Duration::from_millis(400));
-    assert!(path.join("Player.requested").exists() && path.join("Editor.requested").exists());
-    assert!(jobs.0[0].try_wait().unwrap().unwrap().success());
-    assert!(!pass.advance(&mut pad));
-    assert!(pass.due > Instant::now() + Duration::from_secs(57));
-    pass.due = Instant::now();
-    pad.reset();
-    assert!(pass.advance(&mut pad));
-    assert!(jobs.0[1].try_wait().unwrap().is_none());
-    pad.pretend_idle();
-    let mut pass = Pass::begin(&cfg, &mut pad).unwrap();
-    pass.due = Instant::now();
-    assert!(pass.advance(&mut pad));
-    thread::sleep(Duration::from_millis(200));
-    assert_eq!(jobs.0[1].try_wait().unwrap().unwrap().code(), Some(1));
-    assert!(!path.join("Messenger.requested").exists());
-    assert!(!path.join("downloader.requested").exists());
-    assert_eq!(jobs.0[3].try_wait().unwrap().unwrap().code(), Some(1));
-    for i in [2, 4] {
-        assert!(jobs.0[i].try_wait().unwrap().is_none())
+    let mut input = Input::new();
+    request_games(&cfg, &mut input, &libraries);
+    assert!(!games.join("Player.requested").exists());
+    input.pretend_idle();
+    request_games(&cfg, &mut input, &libraries);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if games.join("Player.requested").exists() && games.join("Renderer.requested").exists() {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "Windows did not receive close requests"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(jobs.0[0].wait().unwrap().success());
+    for child in &mut jobs.0[1..] {
+        assert!(child.try_wait().unwrap().is_none());
+    }
+    assert!(!games.join("ExcludedGame.requested").exists());
+    assert!(!desktop.join("Editor.requested").exists());
+    assert!(!games.join("qbittorrent.requested").exists());
+    drop(jobs);
+    for (folder, file) in [
+        (&games, "Player"),
+        (&games, "Renderer"),
+        (&games, "ExcludedGame"),
+        (&desktop, "Editor"),
+        (&games, "qbittorrent"),
+    ] {
+        let _ = fs::remove_file(folder.join(format!("{file}.exe")));
+        let _ = fs::remove_file(folder.join(format!("{file}.requested")));
+    }
+    for folder in [&games, &desktop, &root] {
+        let _ = fs::remove_dir(folder);
     }
 }

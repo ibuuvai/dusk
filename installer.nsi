@@ -4,7 +4,9 @@ SetCompressor /SOLID lzma
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
+!ifndef VERSION
 !define VERSION "1.0.0-beta.1"
+!endif
 !define APPKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\dusk-idle"
 !ifndef BINDIR
 !define BINDIR "target\release"
@@ -22,7 +24,7 @@ VIAddVersionKey "ProductName" "dusk"
 VIAddVersionKey "FileDescription" "dusk for Windows"
 VIAddVersionKey "LegalCopyright" "Copyright 2026 dusk contributors"
 !define MUI_WELCOMEPAGE_TITLE "Welcome to dusk"
-!define MUI_WELCOMEPAGE_TEXT "Choose what stays open when you step away.$\r$\n$\r$\nThis installs dusk for your Windows account. On a fresh install, automation starts paused and all closing options are off.$\r$\n$\r$\nTo update, exit dusk from the tray first."
+!define MUI_WELCOMEPAGE_TEXT "Choose what stays open when you step away.$\r$\n$\r$\nThis installs dusk for your Windows account. The first time you open dusk, you can choose how it should behave when you step away.$\r$\n$\r$\nTo update, choose Exit dusk from the tray first."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES

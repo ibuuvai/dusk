@@ -1,8 +1,21 @@
-use super::*;
+use crate::{
+    controllers,
+    settings::{active, home, key, parse_id},
+};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::{
+    fs,
+    mem::{size_of, zeroed},
+    ptr::null_mut,
+};
+use windows_sys::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use windows_sys::Win32::UI::Input::{KeyboardAndMouse::*, XboxController::*};
 pub const AFTER: u32 = 1800000;
 pub static LIMIT: AtomicU32 = AtomicU32::new(AFTER);
+pub fn wake_request(enabled: bool) -> bool {
+    let flags = ES_CONTINUOUS | if enabled { ES_SYSTEM_REQUIRED } else { 0 };
+    (unsafe { SetThreadExecutionState(flags) != 0 }) && enabled
+}
 pub fn limit() -> u32 {
     LIMIT.load(Ordering::Relaxed)
 }
@@ -16,11 +29,11 @@ pub fn enter(idle: &str) -> bool {
     let Some(goal) = parse_id(idle) else {
         return false;
     };
-    if key(&current) == idle {
+    if key(&current).eq_ignore_ascii_case(idle) {
         return true;
     }
     let path = home().join("restore.txt");
-    if fs::write(&path, format!("{}\n{}", key(&current), idle)).is_err() {
+    if path.exists() || fs::write(&path, format!("{}\n{}", key(&current), idle)).is_err() {
         return false;
     }
     if unsafe { PowerSetActiveScheme(null_mut(), &goal) } != 0 {
@@ -31,14 +44,16 @@ pub fn enter(idle: &str) -> bool {
 }
 pub fn restore() -> bool {
     let path = home().join("restore.txt");
-    let Ok(data) = fs::read_to_string(&path) else {
-        return !path.exists();
+    let data = match fs::read_to_string(&path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return true,
+        Err(_) => return false,
     };
     let Some((original, idle)) = data.split_once('\n') else {
         return false;
     };
     let Some(now) = active() else { return false };
-    if key(&now) == idle {
+    if key(&now).eq_ignore_ascii_case(idle) {
         let Some(id) = parse_id(original) else {
             return false;
         };
@@ -46,8 +61,7 @@ pub fn restore() -> bool {
             return false;
         }
     }
-    let _ = fs::remove_file(path);
-    true
+    fs::remove_file(path).is_ok()
 }
 pub struct Input {
     last: u32,
