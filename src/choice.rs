@@ -6,9 +6,6 @@ pub enum Value {
     Delay(u32),
     Plan(String),
     InstallPlan,
-    Scope(bool),
-    Browse,
-    Exclude(String),
 }
 
 pub struct Item {

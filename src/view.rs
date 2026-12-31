@@ -19,6 +19,18 @@ impl Screen {
             self.settings(g);
         }
         self.chrome(g);
+
+        if let Some(picker) = &self.picker {
+            picker.draw(
+                g,
+                &self.cfg,
+                &mut self.icons,
+                self.picker_hover,
+                self.keyboard,
+            );
+            return;
+        }
+
         if let Some(menu) = &self.choice {
             let hovered = match self.hover {
                 Pick(i) => Some(i),
@@ -63,7 +75,7 @@ impl Screen {
         }
         g.line(57., 17., 57., 35., LINE, 1.);
         for (tab, x, w, icon, name) in [
-            (Tab::Exclusions, 69., 110., "\u{e7fc}", "Exclusions"),
+            (Tab::Exclusions, 69., 110., "\u{e73e}", "Exclusions"),
             (Tab::Preferences, 185., 100., "\u{e713}", "Settings"),
         ] {
             let hover = self.hit(Navigate(tab), x, 10., w, 32.);
@@ -75,8 +87,8 @@ impl Screen {
                 g.rect(x + 9., HEADER - 2., w - 18., 2., 1., PEACH);
             }
             let color = if active || hover { INK } else { SUB };
-            g.icon(icon, x + 18., 26., 15., if active { PEACH } else { color });
-            g.bold(name, x + 30., 25., w - 31., 13.5, color);
+            g.icon(icon, x + 18., 26., 14.5, if active { PEACH } else { color });
+            g.bold(name, x + 31., 25., w - 32., 13.5, color);
         }
         let hovered = self.hit(ToggleDusk, 443., 10., 105., 32.);
         if self.online {
@@ -103,6 +115,7 @@ impl Screen {
         g.line(562., 17., 562., 35., LINE, 1.);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn button(
         &mut self,
         g: &Paint,
@@ -166,10 +179,9 @@ impl Screen {
 
     fn preferences(&mut self, g: &Paint, first: f32, step: f32) {
         let power = first + step;
-        let scope = power + step;
-        let awake = scope + step;
+        let awake = power + step;
         let include = !self.cfg.onboarded;
-        let rows = if include { 5. } else { 4. };
+        let rows = if include { 4. } else { 3. };
         g.card(LEFT, first - step / 2., WIDTH, step * rows);
         for (y, icon, title, description) in [
             (
@@ -183,12 +195,6 @@ impl Screen {
                 "\u{e945}",
                 "Idle power plan",
                 "Your usual plan returns when you’re back.",
-            ),
-            (
-                scope,
-                "\u{e8a7}",
-                "Close when idle",
-                "Apps get a normal request to close.",
             ),
             (
                 awake,
@@ -228,17 +234,6 @@ impl Screen {
                 .unwrap_or_else(|| "Plan unavailable".into())
         };
         self.dropdown(g, SetPlan, power, 206., &plan);
-        self.dropdown(
-            g,
-            SetScope,
-            scope,
-            150.,
-            if self.cfg.close_apps {
-                "Apps and games"
-            } else {
-                "Games only"
-            },
-        );
         let hover = self.hit(StayAwake, RIGHT - 64., awake - 17., 52., 34.);
         g.toggle(RIGHT - 51., awake, self.cfg.stay_awake, hover);
         if include {
@@ -254,9 +249,9 @@ impl Screen {
             g.icon("\u{e73e}", LEFT + 27., y, 18., LILAC);
             g.bold("Apps to keep open", LEFT + 48., y - 9., 310., 14., INK);
             let description = match self.cfg.extra.as_slice() {
-                [] => "Optional. You can add apps later.".into(),
-                [name] => name.clone(),
-                names => format!("{} exclusions", names.len()),
+                [] => "Optional. Launchers stay open automatically.".into(),
+                [only] => only.display_name().to_owned(),
+                items => format!("{} apps kept open", items.len()),
             };
             g.label(&description, LEFT + 48., y + 9., 340., 12.3, SUB);
             self.button(g, AddApp, "Add app", RIGHT - 128., y, 112., false);
@@ -264,16 +259,16 @@ impl Screen {
     }
 
     fn setup(&mut self, g: &Paint) {
-        g.bold("Set up idle mode", LEFT - 2., 86., WIDTH, 23., INK);
+        g.bold("Set up idle mode", LEFT - 2., 88., WIDTH, 23., INK);
         g.label(
-            "Choose what happens when you step away.",
+            "Open apps get a normal close request when you step away.",
             LEFT - 1.,
-            114.,
+            116.,
             WIDTH,
             13.5,
             SUB,
         );
-        self.preferences(g, 163., 51.);
+        self.preferences(g, 174., 58.);
         let notice = if self.note.is_empty() {
             "Save your work before stepping away. Some apps quit without a prompt."
         } else {
@@ -282,7 +277,7 @@ impl Screen {
         g.label(
             notice,
             LEFT,
-            411.,
+            406.,
             WIDTH,
             13.,
             if self.note.is_empty() { SUB } else { PEACH },
@@ -292,11 +287,11 @@ impl Screen {
             FinishPaused,
             "Finish paused",
             RIGHT - 250.,
-            449.,
+            448.,
             124.,
             false,
         );
-        self.button(g, EnableDusk, "Enable", RIGHT - 114., 449., 114., true);
+        self.button(g, EnableDusk, "Enable", RIGHT - 114., 448., 114., true);
     }
 
     fn settings(&mut self, g: &Paint) {
@@ -309,7 +304,22 @@ impl Screen {
             13.5,
             SUB,
         );
-        self.preferences(g, 178., 61.);
+        self.preferences(g, 184., 68.);
+
+        // Subtle info strip explaining automatic launcher protection
+        let info_y = 374.;
+        g.rect(LEFT, info_y, WIDTH, 36., 7., 0x1a1a20);
+        g.outline(LEFT, info_y, WIDTH, 36., 7., 0x2c2c35);
+        g.icon("\u{e946}", LEFT + 22., info_y + 18., 14., LILAC);
+        g.label(
+            "Game launchers (Steam, Riot, Epic, Battle.net, EA, Ubisoft, GOG, Xbox) always stay open.",
+            LEFT + 40.,
+            info_y + 17.,
+            WIDTH - 52.,
+            12.2,
+            SUB,
+        );
+
         let show_install = !self.options.iter().any(|(id, _)| id == idle_plan::ID);
         if show_install {
             self.button(
@@ -317,7 +327,7 @@ impl Screen {
                 InstallPlan,
                 "Install idle plan",
                 RIGHT - 143.,
-                431.,
+                444.,
                 143.,
                 false,
             );
@@ -327,35 +337,37 @@ impl Screen {
         } else if show_install {
             "Adds a separate AC plan for lower power while you’re away."
         } else {
-            "Efficient idle uses AC settings. The choices above save automatically."
+            "Efficient idle uses AC settings. Changes save automatically."
         };
         g.label(
             text,
             LEFT - 1.,
-            430.,
+            443.,
             if show_install { WIDTH - 155. } else { WIDTH },
             13.,
-            if self.note.is_empty() { SUB } else { PEACH },
+            if self.note.is_empty() { MUTED } else { PEACH },
         );
     }
 
     fn exclusions(&mut self, g: &Paint) {
         g.bold("Apps to keep open", LEFT - 2., 89., WIDTH - 120., 23., INK);
         g.label(
-            "These apps are skipped during idle closing.",
+            "These apps stay open when dusk activates. Launchers stay open automatically.",
             LEFT - 1.,
             119.,
-            WIDTH - 120.,
-            13.5,
+            WIDTH - 124.,
+            13.2,
             SUB,
         );
 
         if self.cfg.extra.is_empty() {
-            g.card(LEFT, 147., WIDTH, 280.);
-            avatar(g, "empty", W / 2., 221., 2.);
+            g.card(LEFT, 148., WIDTH, 278.);
+            g.rect(W / 2. - 26., 196., 52., 52., 12., 0x262530);
+            g.outline(W / 2. - 26., 196., 52., 52., 12., 0x3b3a4a);
+            g.icon("\u{e73e}", W / 2., 222., 22., LILAC);
             g.text("No exclusions yet", LEFT, 274., WIDTH, 16., INK, 1, 1);
             g.text(
-                "Pick an open app or browse for its .exe file.",
+                "Add running or installed apps you want to keep open while away.",
                 LEFT,
                 300.,
                 WIDTH,
@@ -364,24 +376,34 @@ impl Screen {
                 0,
                 1,
             );
-            self.button(g, AddApp, "Add app", W / 2. - 56., 349., 112., true);
+            self.button(g, AddApp, "Add app", W / 2. - 56., 352., 112., true);
         } else {
             self.button(g, AddApp, "Add app", RIGHT - 112., 102., 112., true);
             let pages = self.cfg.extra.len().div_ceil(APPS_PER_PAGE);
             self.page = self.page.min(pages - 1);
             let first = self.page * APPS_PER_PAGE;
             let end = (first + APPS_PER_PAGE).min(self.cfg.extra.len());
-            let row_height = 47.;
-            g.card(LEFT, 147., WIDTH, (end - first) as f32 * row_height);
+            let row_height = 54.;
+            g.card(LEFT, 148., WIDTH, (end - first) as f32 * row_height);
             for i in first..end {
-                let top = 147. + (i - first) as f32 * row_height;
+                let top = 148. + (i - first) as f32 * row_height;
                 let y = top + row_height / 2.;
                 if i > first {
                     g.line(LEFT + 1., top, RIGHT - 1., top, LINE, 1.);
                 }
-                let name = &self.cfg.extra[i];
-                avatar(g, name, LEFT + 30., y, 1.);
-                g.bold(name, LEFT + 55., y - 1., WIDTH - 112., 14., INK);
+                let item = &self.cfg.extra[i];
+                let icon_path = self.resolve_icon_path(item);
+                let bmp = self.icons.get(&icon_path);
+                g.app_icon(bmp, LEFT + 30., y, 28.);
+
+                let display = self.resolve_display_name(item);
+                if display.eq_ignore_ascii_case(&item.exe) {
+                    g.bold(&display, LEFT + 56., y - 1., WIDTH - 112., 14., INK);
+                } else {
+                    g.bold(&display, LEFT + 56., y - 8., WIDTH - 112., 14., INK);
+                    g.label(&item.exe, LEFT + 56., y + 10., WIDTH - 112., 11.8, MUTED);
+                }
+
                 let hover = self.hit(RemoveApp(i), RIGHT - 44., y - 15., 30., 30.);
                 if hover {
                     g.rect(RIGHT - 44., y - 15., 30., 30., 5., 0x42282f);
@@ -439,35 +461,4 @@ impl Screen {
             if self.note.is_empty() { MUTED } else { PEACH },
         );
     }
-}
-
-// Local pixel art keeps the list recognisable without opening any app files.
-fn avatar(g: &Paint, name: &str, x: f32, y: f32, k: f32) {
-    let seed = name
-        .bytes()
-        .fold(0_u8, |n, c| n.wrapping_mul(31).wrapping_add(c));
-    let (fill, ink, pixels) = match seed % 4 {
-        0 => (
-            0x39304c,
-            0xc6abff,
-            [0x022, 0x014, 0x07c, 0x0d6, 0x1ff, 0x155, 0x082],
-        ),
-        1 => (
-            0x263c39,
-            0x8fe2bd,
-            [0x038, 0x07c, 0x0fe, 0x092, 0x0fe, 0x07c, 0x0aa],
-        ),
-        2 => (
-            0x47312e,
-            0xffb691,
-            [0x0c6, 0x1ef, 0x1ff, 0x1ff, 0x0fe, 0x07c, 0x038],
-        ),
-        _ => (
-            0x27384d,
-            0x91c7ff,
-            [0x010, 0x038, 0x038, 0x07c, 0x0d6, 0x1ff, 0x111],
-        ),
-    };
-    g.rect(x - 15. * k, y - 15. * k, 30. * k, 30. * k, 6. * k, fill);
-    g.pixels(x, y, k, &pixels, ink);
 }

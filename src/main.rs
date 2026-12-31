@@ -20,7 +20,7 @@ use windows_sys::{
 
 mod controllers;
 mod input;
-mod libraries;
+mod launchers;
 mod settings;
 mod targets;
 
@@ -194,7 +194,8 @@ impl App {
         }
         let elapsed = self.input.elapsed();
         let threshold = limit();
-        if elapsed < threshold - WARNING_MS {
+        let warn_at = threshold.saturating_sub(WARNING_MS);
+        if elapsed < warn_at {
             self.warned = false;
         }
         if self.idle {
@@ -209,7 +210,7 @@ impl App {
                 self.idle = true;
                 targets::request_idle_exit(&self.config, &mut self.input);
             }
-        } else if elapsed >= threshold - WARNING_MS && !self.warned {
+        } else if elapsed >= warn_at && !self.warned {
             self.warned = true;
             self.warn();
         }
@@ -224,15 +225,20 @@ impl App {
 
     unsafe fn menu(&mut self) -> bool {
         const OPEN: usize = 1;
-        const PAUSE: usize = 2;
+        const TOGGLE: usize = 2;
         const EXIT: usize = 4;
         let menu = CreatePopupMenu();
         if menu.is_null() {
             return false;
         }
-        AppendMenuW(menu, MF_STRING, OPEN, w!("Open settings"));
-        if self.enabled() {
-            AppendMenuW(menu, MF_STRING, PAUSE, w!("Pause dusk"));
+        AppendMenuW(menu, MF_STRING, OPEN, w!("Open dusk"));
+        if self.config.onboarded {
+            let label = if self.config.enabled {
+                w!("Pause dusk")
+            } else {
+                w!("Resume dusk")
+            };
+            AppendMenuW(menu, MF_STRING, TOGGLE, label);
         }
         AppendMenuW(menu, MF_SEPARATOR, 0, null());
         AppendMenuW(menu, MF_STRING, EXIT, w!("Exit dusk"));
@@ -252,9 +258,9 @@ impl App {
         PostMessageW(self.icon.hWnd, WM_NULL, 0, 0);
         match command {
             OPEN => open_panel(),
-            PAUSE => {
+            TOGGLE => {
                 let mut config = Settings::load();
-                config.enabled = false;
+                config.enabled = !config.enabled;
                 if config.save().is_ok() {
                     self.reload();
                 }

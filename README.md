@@ -1,62 +1,83 @@
 # dusk
 
-dusk is a Windows tray app for anyone who leaves their PC on overnight. When enabled, it asks recognized games to quit after 30 minutes without input by default. Your launcher can keep downloading while your screen is off.
+A minimal, native Rust tray utility for Windows. When you step away, dusk asks open apps to close cleanly and optionally switches to a lower-power plan—while keeping your game launchers and chosen apps running.
 
-**[Download the Windows x64 beta](https://github.com/ibuuvai/dusk/releases)** · [First run](docs/onboarding.png) · [Settings](docs/settings.png) · [Dark menus](docs/dropdown.png)
+No Electron. No WebView2. No telemetry. No logging. No bloat. Free and open source.
+
+**[Download for Windows x64](https://github.com/ibuuvai/dusk/releases)** · [First run](docs/onboarding.png) · [Add apps](docs/add-app.png) · [Settings](docs/settings.png)
 
 <p align="center">
-  <img src="docs/keep-open.png" width="620" alt="Apps to keep open with example exclusions and the Add app button">
+  <img src="docs/keep-open.png" width="620" alt="Apps to keep open with real application icons">
 </p>
 
-## Install or run from a folder
+## Why dusk
 
-Open **Assets** on the [releases page](https://github.com/ibuuvai/dusk/releases) and choose one file.
+- **Does one thing well:** watches keyboard, mouse, and controller input (Xbox, PlayStation, Switch, and HID gamepads), warns you one minute before idle, sends a normal close request to open apps, and optionally switches Windows power plans.
+- **Fast and tiny:** pure Rust + Win32. The background tray process (`dusk.exe`) is ~400 KB and stays out of your way.
+- **All major launchers supported:** game launchers stay open automatically so overnight downloads and updates finish uninterrupted, and installed apps and launcher titles appear right inside **Add app** with their real icons.
+- **Private by design:** runs 100% locally. No network requests, no telemetry, no analytics, no activity logs, no keystroke recording, no background monitoring.
+
+## Install or run portable
+
+Open **Assets** on the [releases page](https://github.com/ibuuvai/dusk/releases) and pick one:
 
 | Version | How to start |
 | --- | --- |
-| **Installer** · `-setup.exe` | Run setup to add dusk to your Start menu. **Install the efficient idle power plan** and **Start in the tray when I sign in** are optional. |
-| **Portable** · `-portable.zip` | Extract the whole ZIP to a writable folder and open `dusk.exe`. Keep the files together, including `portable.flag`. |
+| **Installer** · `-setup.exe` | Adds dusk to your Start menu. Optional checkboxes for **Efficient idle power plan** and **Start in the tray when I sign in**. |
+| **Portable** · `-portable.zip` | Extract the ZIP to a writable folder and run `dusk.exe`. Keep the files together, including `portable.flag`. |
 
-This beta is unsigned, so Windows may show an unknown publisher warning. You can check your download against `SHA256SUMS.txt` in the same release.
+Unsigned beta builds may trigger a Windows SmartScreen warning. Verify your download against `SHA256SUMS.txt` in the release assets.
 
-## Set it up for tonight
+## Quick setup
 
-1. Set **Idle delay**. Keyboard, mouse and supported controller input restart the timer automatically.
-2. Leave **Close when idle** on **Games only** or select **Apps and games** to include ordinary desktop windows.
-3. Hosting a game for friends? Choose **Add app** under **Apps to keep open**. Pick the running game or browse to its `.exe`. Every copy with that file name stays open. You can edit the list later in **Exclusions**.
-4. For overnight downloads, turn on **Prevent automatic sleep**. This asks Windows to stay awake while dusk is enabled, even before the timer ends.
-5. Choose **Enable** or **Finish paused**. Closing the window leaves dusk in the tray. Click the crescent beside the clock to reopen it.
+1. Pick your **Idle delay** (`5` to `60` minutes). Keyboard, mouse, and controller input reset the timer automatically.
+2. Choose an **Idle power plan**, or keep your current Windows plan.
+3. Turn on **Prevent automatic sleep** if you want Windows to stay awake for overnight downloads.
+4. Click **Add app** to pick any running or installed app you want to keep open (search by name, `.exe`, or launcher, or browse for any `.exe`).
+5. Click **Enable** or **Finish paused**. Closing the window leaves dusk in the system tray—click the crescent icon to reopen it, or right-click to pause, resume, or exit.
+
+<p align="center">
+  <img src="docs/add-app.png" width="620" alt="Add apps modal with live search and real icons">
+</p>
 
 > [!IMPORTANT]
-> **Save before you step away.** Windows can hide the one-minute warning, and some apps quit without asking to save. For a long cutscene or movie, right-click the crescent and choose **Pause dusk**.
+> **Save before you step away.** Windows can hide the one-minute warning, and some apps quit without asking to save. Right-click the tray icon and choose **Pause dusk** before a long cutscene or movie.
 
-## What closes and what stays open?
+## What closes and what stays open
 
-dusk sends a [normal Windows close request](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close), like clicking **×**. The app can quit, show a prompt or ignore the request. dusk never forces a process to quit. Apps that close stay closed when you return.
+When the idle timer expires, dusk sends a standard [Windows close request (`WM_CLOSE`)](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close)—the same as clicking **×**. Apps can save, prompt, or ignore it. dusk never kills or force-terminates processes.
 
-Both modes skip your keep-open list, protected Windows components, known launchers and helpers, Discord and qBittorrent. Background services keep running. In **Apps and games**, add any other downloader or browser you rely on before you leave.
+dusk automatically skips:
+- Everything on your **Apps to keep open** list (matched by `.exe` name)
+- Protected Windows system components
+- Game launchers, overlays, and anti-cheat helpers
 
 <details>
-<summary>How does Games only recognize a game?</summary>
+<summary>Supported game launchers (kept open automatically)</summary>
 
-dusk checks local installation records and game folders for Steam, Epic Games, GOG, Ubisoft Connect, the EA app, Battle.net, Xbox and Riot. Rockstar detection covers some Grand Theft Auto and Red Dead Redemption installs.
-
-Detection varies by title and install location. A game may stay open if dusk can't identify it, Windows blocks the request or a confirmation needs your attention. Tools installed inside a game folder can also match. Use **Add app** to protect them.
+- **Steam** (`steam.exe`, `steamwebhelper.exe`, overlays)
+- **Riot Client & Vanguard** (`RiotClientServices.exe`, `RiotClientUx.exe`, `vgtray.exe`)
+- **Epic Games Launcher** (`EpicGamesLauncher.exe`, `EpicWebHelper.exe`, EOS overlay)
+- **Battle.net** (`Battle.net.exe`, Blizzard Agent)
+- **EA App** (`EADesktop.exe`, `EALauncher.exe`, background helpers)
+- **Ubisoft Connect** (`UbisoftConnect.exe`, `upc.exe`)
+- **GOG Galaxy** (`GalaxyClient.exe`)
+- **Xbox / Microsoft Gaming** (`XboxPcApp.exe`, `GamingServices.exe`, Game Bar)
+- **Rockstar Games Launcher** (`Launcher.exe`, Social Club helper)
+- **Amazon Games**, **itch.io**, **Playnite**, **Heroic**, **HoYoPlay**, **Wargaming Game Center**, **Minecraft / Prism / Modrinth / CurseForge**
 
 </details>
 
 ## Power while you're away
 
-Leave **Idle power plan** on **Keep current power plan**, choose another Windows plan, or select **Settings → Install idle plan**. The portable version has the same options.
+Leave **Idle power plan** on **Keep current power plan**, choose any existing Windows plan, or install **Efficient idle** from **Settings → Install idle plan**.
 
-**Efficient idle** is a separate Windows plan. Installing it selects it for idle time and leaves your usual plan untouched. dusk switches plans when the timer ends and switches back when you use the keyboard, mouse or a supported controller. If you manually changed plans while away, dusk keeps your choice.
-
-**NVIDIA, AMD and Intel graphics** use the same approach. Closing a game stops it rendering in the background. dusk leaves GPU clocks, power limits and driver settings alone. Savings depend on your hardware and what's still running.
+**Efficient idle** is a separate Windows power plan—your usual plan stays untouched. dusk switches to it when idle and switches back as soon as you return. If you manually change plans while away, dusk respects your choice.
 
 <details>
-<summary>What does Efficient idle change?</summary>
+<summary>What Efficient idle configures</summary>
 
-dusk copies Windows Balanced, or your current plan if Balanced is missing. It changes only the plugged-in settings on that copy. Battery settings come from the copied plan.
+dusk duplicates Windows Balanced (or your active plan if Balanced is missing) and updates plugged-in (AC) settings on that copy only:
 
 | Plugged-in setting | Efficient idle |
 | --- | --- |
@@ -64,49 +85,48 @@ dusk copies Windows Balanced, or your current plan if Balanced is missing. It ch
 | Automatic sleep | Never |
 | [Minimum processor state](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/options-for-perf-state-engine-minperformance) | 1% |
 | Maximum processor state | 100% |
-| [Energy preference](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/options-for-perf-state-engine-perfenergypreference) | 100, favoring efficiency on supported CPU classes |
+| [Energy preference](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/options-for-perf-state-engine-perfenergypreference) | 100 (efficiency bias on supported CPUs) |
 | [Processor boost](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/options-for-perf-state-engine-perfboostmode) | Disabled where supported |
 
-The 1% setting lets Windows request a low performance state. It doesn't cap CPU usage. A busy download or update can still use the whole CPU.
+A 1% minimum processor state lets the CPU idle down without capping maximum performance—active downloads and updates can still use full CPU speed.
 
 </details>
 
-## Privacy and removal
+## Data, privacy, and removal
 
-Everything runs locally. dusk checks time since input and controller activity to run the timer. It reads window and executable information to apply your choices. It keeps no activity logs, records no keystrokes, reads no GPU sensors and sends no telemetry.
-
-Settings live in `dusk.ini`. During a plan switch, `restore.txt` saves the two power plan IDs so dusk can recover after an interruption.
+Settings live in a plain-text `dusk.ini` file (`%LOCALAPPDATA%\dusk-idle` for installed builds, or `data\` beside `dusk.exe` for portable builds). During a power plan switch, `restore.txt` stores the original and idle plan GUIDs so dusk recovers cleanly after any interruption.
 
 <details>
 <summary>Update or remove dusk</summary>
 
-Close the window, then right-click the tray icon and choose **Exit dusk**.
+Right-click the tray icon and choose **Exit dusk** first.
 
-- **Installed** — Run the new installer to update. To remove dusk, go to **Windows Settings → Apps → Installed apps**. Settings stay in `%LOCALAPPDATA%\dusk-idle` for reinstalls.
-- **Portable** — Keep the `data` folder when updating. Delete the extracted folder to remove dusk and its settings.
-- **Optional power plan** — The plan stays in Windows after you remove either version. To delete it, switch to your usual plan in **Control Panel → Power Options**, then choose **Change plan settings → Delete this plan** for **Efficient idle**.
+- **Installed:** run the new installer to update, or uninstall via **Windows Settings → Apps → Installed apps**.
+- **Portable:** keep your `data` folder when updating, or delete the extracted folder to remove everything.
+- **Optional power plan:** switch to your usual plan in **Control Panel → Power Options**, then delete **Efficient idle** if you no longer want it.
 
 </details>
 
 <details>
 <summary>Build and test from source</summary>
 
-Use stable Rust and a Windows linker on x64 Windows. Run these commands from the repository root with Cargo's default target directory.
+Requires stable Rust on Windows x64:
 
 ```powershell
 cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked --all-targets
 cargo build --release --locked --bins
 Copy-Item .\dusk.ico .\target\release\dusk.ico
 .\target\release\dusk.exe
 ```
 
-Keep `dusk.exe`, `dusk-ui.exe` and `dusk.ico` together. The panel runs in a separate process while open. Pass `--tray` to `dusk.exe` to start without opening the panel.
+Keep `dusk.exe`, `dusk-ui.exe`, and `dusk.ico` in the same folder. Pass `--tray` to `dusk.exe` to start minimized to the tray.
 
-With Cargo and NSIS 3 (`makensis.exe`) on your PATH, run `.\package.ps1` to build the installer, portable ZIP and checksums in `dist`.
+With Cargo and NSIS 3 (`makensis.exe`) on your `PATH`, run `.\package.ps1` to generate the installer, portable ZIP, and `SHA256SUMS.txt` in `dist\`.
 
 </details>
 
-[Report a problem](https://github.com/ibuuvai/dusk/issues) with your Windows version, the app or game, its launcher and what you expected to happen.
+## License
 
-Licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your choice. Contributions use the same terms unless explicitly stated otherwise. [Third-party notices](THIRD-PARTY-NOTICES.txt).
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at your choice. See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

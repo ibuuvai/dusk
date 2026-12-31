@@ -8,10 +8,48 @@ use windows_sys::{
     core::GUID,
     Win32::{Foundation::LocalFree, Storage::FileSystem::*, System::Power::*},
 };
+
 pub const RELOAD: u32 = 0x8050;
 pub const TIMES: [u32; 7] = [5, 10, 15, 20, 30, 45, 60];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exclusion {
+    pub exe: String,
+    pub name: String,
+    pub path: String,
+}
+
+impl Exclusion {
+    pub fn new(exe: impl Into<String>, name: impl Into<String>, path: impl Into<String>) -> Self {
+        Self {
+            exe: clean_field(&exe.into()).to_lowercase(),
+            name: clean_field(&name.into()),
+            path: clean_field(&path.into()),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn from_exe(exe: impl Into<String>) -> Self {
+        Self::new(exe, "", "")
+    }
+
+    #[allow(dead_code)]
+    pub fn display_name(&self) -> &str {
+        if self.name.is_empty() {
+            &self.exe
+        } else {
+            &self.name
+        }
+    }
+}
+
+fn clean_field(value: &str) -> String {
+    value.trim().replace(['|', '\r', '\n'], "")
+}
+
 pub fn protected(path: &str) -> bool {
-    let name = path.rsplit('\\').next().unwrap_or("");
+    let lower = path.to_lowercase();
+    let name = lower.rsplit('\\').next().unwrap_or("");
     !name.ends_with(".exe")
         || matches!(
             name,
@@ -24,6 +62,7 @@ pub fn protected(path: &str) -> bool {
                 | "updater.exe"
                 | "installer.exe"
                 | "uninstall.exe"
+                | "unins000.exe"
                 | "msedgewebview2.exe"
                 | "windowsterminal.exe"
                 | "conhost.exe"
@@ -31,14 +70,20 @@ pub fn protected(path: &str) -> bool {
                 | "securityhealthsystray.exe"
                 | "applicationframehost.exe"
                 | "textinputhost.exe"
+                | "shellexperiencehost.exe"
+                | "startmenuexperiencehost.exe"
+                | "searchhost.exe"
+                | "lockapp.exe"
                 | "svchost.exe"
+                | "taskmgr.exe"
         )
-        || path.contains(r"\windows\")
-        || path.contains(r"\windowsapps\microsoftwindows.")
-        || path.contains(r"\windowsapps\microsoft.windows.")
+        || lower.contains(r"\windows\")
+        || lower.contains(r"\windowsapps\microsoftwindows.")
+        || lower.contains(r"\windowsapps\microsoft.windows.")
         || env::var("SystemRoot")
-            .is_ok_and(|root| path.starts_with(&format!("{}\\", root.to_lowercase())))
+            .is_ok_and(|root| lower.starts_with(&format!("{}\\", root.to_lowercase())))
 }
+
 pub fn portable() -> Option<PathBuf> {
     let path = env::current_exe().ok()?;
     let folder = path.parent()?;
@@ -47,12 +92,14 @@ pub fn portable() -> Option<PathBuf> {
         .is_file()
         .then(|| folder.join("data"))
 }
+
 pub fn home() -> PathBuf {
     if let Some(folder) = portable() {
         return folder;
     }
     PathBuf::from(env::var_os("LOCALAPPDATA").expect("user profile")).join("dusk-idle")
 }
+
 #[allow(dead_code)]
 pub fn active() -> Option<GUID> {
     unsafe {
@@ -65,6 +112,7 @@ pub fn active() -> Option<GUID> {
         Some(id)
     }
 }
+
 pub fn key(id: &GUID) -> String {
     format!(
         "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
@@ -75,6 +123,7 @@ pub fn key(id: &GUID) -> String {
         u64::from_be_bytes(id.data4) & 0xffffffffffff
     )
 }
+
 pub fn parse_id(id: &str) -> Option<GUID> {
     let n = id.replace('-', "");
     if n.len() != 32 {
@@ -82,6 +131,7 @@ pub fn parse_id(id: &str) -> Option<GUID> {
     }
     Some(GUID::from_u128(u128::from_str_radix(&n, 16).ok()?))
 }
+
 #[allow(dead_code)]
 pub fn plans() -> Vec<(String, String)> {
     unsafe {
@@ -121,16 +171,17 @@ pub fn plans() -> Vec<(String, String)> {
         out
     }
 }
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub enabled: bool,
     pub minutes: u32,
     pub onboarded: bool,
     pub stay_awake: bool,
-    pub close_apps: bool,
     pub idle: String,
-    pub extra: Vec<String>,
+    pub extra: Vec<Exclusion>,
 }
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -138,21 +189,26 @@ impl Default for Settings {
             minutes: 30,
             onboarded: false,
             stay_awake: false,
-            close_apps: false,
             idle: String::new(),
             extra: vec![],
         }
     }
 }
+
 impl Settings {
     #[allow(dead_code)]
     pub fn keeps(&self, path: &str) -> bool {
-        protected(path)
-            || self
-                .extra
-                .iter()
-                .any(|e| Some(e.as_str()) == path.rsplit('\\').next())
+        let lower = path.to_lowercase();
+        let name = lower.rsplit('\\').next().unwrap_or("");
+        protected(&lower) || self.extra.iter().any(|e| e.exe == name)
     }
+
+    #[allow(dead_code)]
+    pub fn has_exe(&self, exe: &str) -> bool {
+        let lower = exe.to_lowercase();
+        self.extra.iter().any(|e| e.exe == lower)
+    }
+
     pub fn parse(data: &str) -> Self {
         let mut c = Self::default();
         for line in data.lines() {
@@ -165,12 +221,24 @@ impl Settings {
                 "minutes" => c.minutes = v.parse().ok().filter(|m| TIMES.contains(m)).unwrap_or(30),
                 "onboarded" => c.onboarded = b,
                 "stay_awake" => c.stay_awake = b,
-                "close_apps" => c.close_apps = b,
                 "idle" if parse_id(v).is_some() => c.idle = v.into(),
-                "keep" if !v.is_empty() && v.len() < 260 && !v.contains(['\\', '/']) => {
-                    let n = v.to_lowercase();
-                    if !c.extra.contains(&n) {
-                        c.extra.push(n);
+                "keep" => {
+                    let mut parts = v.splitn(3, '|');
+                    let exe = parts.next().unwrap_or("").trim();
+                    if !exe.is_empty() && exe.len() < 260 && !exe.contains(['\\', '/']) {
+                        let name = parts.next().unwrap_or("").trim();
+                        let path = parts.next().unwrap_or("").trim();
+                        let entry = Exclusion::new(exe, name, path);
+                        if let Some(existing) = c.extra.iter_mut().find(|e| e.exe == entry.exe) {
+                            if existing.name.is_empty() && !entry.name.is_empty() {
+                                existing.name = entry.name;
+                            }
+                            if existing.path.is_empty() && !entry.path.is_empty() {
+                                existing.path = entry.path;
+                            }
+                        } else {
+                            c.extra.push(entry);
+                        }
                     }
                 }
                 _ => {}
@@ -178,24 +246,29 @@ impl Settings {
         }
         c
     }
+
     pub fn load() -> Self {
         Self::parse(&fs::read_to_string(home().join("dusk.ini")).unwrap_or_default())
     }
+
     pub fn save(&self) -> std::io::Result<()> {
         let h = home();
         fs::create_dir_all(&h)?;
         let tmp = h.join(format!("dusk-{}.tmp", std::process::id()));
         let mut data = format!(
-            "enabled={}\nminutes={}\nonboarded={}\nstay_awake={}\nclose_apps={}\nidle={}\n",
+            "enabled={}\nminutes={}\nonboarded={}\nstay_awake={}\nidle={}\n",
             self.enabled as u8,
             self.minutes,
             self.onboarded as u8,
             self.stay_awake as u8,
-            self.close_apps as u8,
             self.idle
         );
-        for n in &self.extra {
-            data.push_str(&format!("keep={n}\n"))
+        for item in &self.extra {
+            if item.name.is_empty() && item.path.is_empty() {
+                data.push_str(&format!("keep={}\n", item.exe));
+            } else {
+                data.push_str(&format!("keep={}|{}|{}\n", item.exe, item.name, item.path));
+            }
         }
         fs::write(&tmp, data)?;
         let wide = |p: &std::path::Path| {
@@ -217,22 +290,37 @@ impl Settings {
         Ok(())
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn clean_install_cannot_close_apps() {
         let c = Settings::parse("");
         assert!(!c.enabled && !c.onboarded && !c.stay_awake);
     }
+
     #[test]
-    fn bounds() {
+    fn bounds_and_exclusions() {
         assert_eq!(Settings::parse("minutes=0").minutes, 30);
-        assert_eq!(
-            Settings::parse("minutes=15\nkeep=Player.exe\nkeep=player.exe").extra,
-            vec!["player.exe"]
-        )
+        let parsed = Settings::parse(
+            "minutes=15\nclose_apps=1\nkeep=Player.exe\nkeep=player.exe|Player App|C:\\Apps\\Player.exe",
+        );
+        assert_eq!(parsed.minutes, 15);
+        assert_eq!(parsed.extra.len(), 1);
+        assert_eq!(parsed.extra[0].exe, "player.exe");
+        assert_eq!(parsed.extra[0].name, "Player App");
+        assert_eq!(parsed.extra[0].path, r"C:\Apps\Player.exe");
     }
+
+    #[test]
+    fn protected_is_case_insensitive() {
+        assert!(protected(r"C:\Windows\explorer.exe"));
+        assert!(protected(r"C:\Program Files\Dusk\Dusk.exe"));
+        assert!(!protected(r"C:\Apps\Chrome.exe"));
+    }
+
     #[test]
     fn guids() {
         let s = "381b4222-f694-41f0-9685-ff5bb260df2e";

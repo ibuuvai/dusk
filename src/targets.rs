@@ -1,8 +1,11 @@
 use super::*;
-use libraries::{is_helper, Libraries};
+use launchers::is_launcher_or_helper;
 use std::collections::HashMap;
+use std::path::Path;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
+
 struct Handle(HANDLE);
+
 impl Drop for Handle {
     fn drop(&mut self) {
         unsafe {
@@ -10,6 +13,7 @@ impl Drop for Handle {
         }
     }
 }
+
 unsafe fn inspect(pid: u32) -> Option<(Handle, String)> {
     let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | 0x00100000, 0, pid);
     if h.is_null() {
@@ -26,15 +30,18 @@ unsafe fn inspect(pid: u32) -> Option<(Handle, String)> {
         String::from_utf16_lossy(&buf[..len as usize]).to_lowercase(),
     ))
 }
+
 struct Target {
     handle: Handle,
     pid: u32,
     windows: Vec<HWND>,
 }
+
 impl Target {
     fn alive(&self) -> bool {
         unsafe { WaitForSingleObject(self.handle.0, 0) == WAIT_TIMEOUT }
     }
+
     fn request(&self) -> usize {
         let mut count = 0;
         for &hw in &self.windows {
@@ -46,13 +53,14 @@ impl Target {
                     && IsWindowEnabled(hw) != 0
                     && PostMessageW(hw, WM_CLOSE, 0, 0) != 0
                 {
-                    count += 1
+                    count += 1;
                 }
             }
         }
         count
     }
 }
+
 unsafe extern "system" fn collect(hw: HWND, param: LPARAM) -> i32 {
     if IsWindowVisible(hw) == 0 {
         return 1;
@@ -76,7 +84,8 @@ unsafe extern "system" fn collect(hw: HWND, param: LPARAM) -> i32 {
     data.entry(id).or_default().push((hw, ordinary));
     1
 }
-unsafe fn find(cfg: &Settings, libraries: &Libraries) -> Vec<Target> {
+
+unsafe fn find(cfg: &Settings, scope_dir: Option<&Path>) -> Vec<Target> {
     let mut windows: HashMap<u32, Vec<(HWND, bool)>> = HashMap::new();
     EnumWindows(Some(collect), (&mut windows as *mut _) as isize);
     let mut out = Vec::new();
@@ -84,6 +93,7 @@ unsafe fn find(cfg: &Settings, libraries: &Libraries) -> Vec<Target> {
     if ProcessIdToSessionId(GetCurrentProcessId(), &mut this) == 0 {
         return out;
     }
+    let scope = scope_dir.map(|p| p.to_string_lossy().to_lowercase());
     for (pid, list) in windows {
         let mut session = 0;
         if pid == GetCurrentProcessId()
@@ -95,7 +105,12 @@ unsafe fn find(cfg: &Settings, libraries: &Libraries) -> Vec<Target> {
         let Some((handle, file)) = inspect(pid) else {
             continue;
         };
-        if !eligible(cfg, libraries, &file) {
+        if let Some(prefix) = &scope {
+            if !Path::new(&file).starts_with(prefix) {
+                continue;
+            }
+        }
+        if !eligible(cfg, &file) {
             continue;
         }
         let list: Vec<HWND> = list.into_iter().filter(|x| x.1).map(|x| x.0).collect();
@@ -111,28 +126,23 @@ unsafe fn find(cfg: &Settings, libraries: &Libraries) -> Vec<Target> {
     out
 }
 
-fn eligible(cfg: &Settings, libraries: &Libraries, file: &str) -> bool {
-    !cfg.keeps(file) && !is_helper(file) && (cfg.close_apps || libraries.source(file).is_some())
+fn eligible(cfg: &Settings, file: &str) -> bool {
+    !cfg.keeps(file) && !is_launcher_or_helper(file)
 }
 
 pub fn request_idle_exit(cfg: &Settings, input: &mut Input) {
     if !cfg.enabled || !cfg.onboarded || !input.still() {
         return;
     }
-    let libraries = if cfg.close_apps {
-        Libraries::empty()
-    } else {
-        Libraries::load()
-    };
-    request_games(cfg, input, &libraries);
+    request_apps(cfg, input, None);
 }
 
-fn request_games(cfg: &Settings, input: &mut Input, libraries: &Libraries) {
-    for game in unsafe { find(cfg, libraries) } {
+fn request_apps(cfg: &Settings, input: &mut Input, scope_dir: Option<&Path>) {
+    for target in unsafe { find(cfg, scope_dir) } {
         if !input.still() {
             break;
         }
-        game.request();
+        target.request();
     }
 }
 

@@ -1,4 +1,5 @@
 use super::*;
+use crate::settings::Exclusion;
 use std::{
     fs,
     os::windows::process::CommandExt,
@@ -6,24 +7,32 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-#[test]
-fn desktop_scope_is_opt_in_and_respects_exclusions() {
-    let libraries = Libraries::empty();
-    let editor = r"c:\apps\editor.exe";
-    let games_only = Settings::default();
-    assert!(!eligible(&games_only, &libraries, editor));
 
-    let mut apps = Settings::parse("close_apps=1");
-    assert!(eligible(&apps, &libraries, editor));
-    assert!(!eligible(&apps, &libraries, r"c:\apps\steam.exe"));
-    assert!(!eligible(&apps, &libraries, r"c:\apps\qbittorrent.exe"));
-    assert!(!eligible(&apps, &libraries, r"c:\windows\explorer.exe"));
-    apps.extra.push("editor.exe".into());
-    assert!(!eligible(&apps, &libraries, editor));
+#[test]
+fn idle_scope_closes_apps_and_respects_exclusions_and_launchers() {
+    let mut cfg = Settings::default();
+    let editor = r"c:\apps\editor.exe";
+    let game = r"c:\games\cs2.exe";
+
+    assert!(eligible(&cfg, editor));
+    assert!(eligible(&cfg, game));
+    assert!(!eligible(&cfg, r"c:\program files (x86)\steam\steam.exe"));
+    assert!(!eligible(
+        &cfg,
+        r"c:\riot games\riot client\riotclientservices.exe"
+    ));
+    assert!(!eligible(
+        &cfg,
+        r"c:\program files (x86)\epic games\launcher\epicgameslauncher.exe"
+    ));
+    assert!(!eligible(&cfg, r"c:\windows\explorer.exe"));
+
+    cfg.extra.push(Exclusion::from_exe("editor.exe"));
+    assert!(!eligible(&cfg, editor));
 }
 
 #[test]
-fn protected() {
+fn protected_and_keep_list() {
     let cfg = Settings::parse("keep=DownLoader.exe");
     assert!(cfg.keeps(r"c:\bin\downloader.exe"));
     assert!(cfg.keeps(r"c:\windows\system32\example.exe"));
@@ -31,6 +40,7 @@ fn protected() {
     assert!(!cfg.keeps(r"c:\bin\editor.exe"));
     assert!(!cfg.enabled);
 }
+
 // Executed only by the child processes created by the integration test below.
 #[test]
 #[ignore]
@@ -77,7 +87,9 @@ fn fixture() {
         DestroyWindow(hw);
     }
 }
+
 struct Children(Vec<Child>);
+
 impl Drop for Children {
     fn drop(&mut self) {
         for c in &mut self.0 {
@@ -86,24 +98,19 @@ impl Drop for Children {
         }
     }
 }
+
 #[test]
-fn isolated_game_exit() {
+fn isolated_app_exit() {
     let root = dir().join(format!("fixtures-{}", std::process::id()));
-    let games = root.join("games");
-    let desktop = root.join("desktop");
-    for folder in [&games, &desktop] {
-        fs::create_dir_all(folder).unwrap();
-    }
-    let libraries = Libraries::fixture(&games);
+    fs::create_dir_all(&root).unwrap();
     let mut jobs = Children(Vec::new());
-    for (folder, name, mode) in [
-        (&games, "Player", "normal"),
-        (&games, "Renderer", "refuse"),
-        (&games, "ExcludedGame", "normal"),
-        (&desktop, "Editor", "normal"),
-        (&games, "qbittorrent", "normal"),
+    for (name, mode) in [
+        ("Player", "normal"),
+        ("Renderer", "refuse"),
+        ("ExcludedApp", "normal"),
+        ("steam", "normal"),
     ] {
-        let file = folder.join(format!("{name}.exe"));
+        let file = root.join(format!("{name}.exe"));
         fs::copy(env::current_exe().unwrap(), &file).unwrap();
         jobs.0.push(
             Command::new(file)
@@ -118,32 +125,32 @@ fn isolated_game_exit() {
     let cfg = Settings {
         enabled: true,
         onboarded: true,
-        extra: vec!["excludedgame.exe".into()],
+        extra: vec![Exclusion::from_exe("excludedapp.exe")],
         ..Default::default()
     };
+    let expected_pids = [jobs.0[0].id(), jobs.0[1].id()];
     let until = Instant::now() + Duration::from_secs(5);
     loop {
-        let candidates = unsafe { find(&cfg, &libraries) };
+        let candidates = unsafe { find(&cfg, Some(&root)) };
         if candidates.len() == 2 {
-            assert!(candidates
-                .iter()
-                .all(|t| [jobs.0[0].id(), jobs.0[1].id()].contains(&t.pid)));
+            assert!(candidates.iter().all(|t| expected_pids.contains(&t.pid)));
             break;
         }
         assert!(
             Instant::now() < until,
-            "Expected game windows did not appear"
+            "Expected fixture windows did not appear"
         );
         thread::sleep(Duration::from_millis(50));
     }
     let mut input = Input::new();
-    request_games(&cfg, &mut input, &libraries);
-    assert!(!games.join("Player.requested").exists());
+    request_apps(&cfg, &mut input, Some(&root));
+    assert!(!root.join("Player.requested").exists());
+
     input.pretend_idle();
-    request_games(&cfg, &mut input, &libraries);
+    request_apps(&cfg, &mut input, Some(&root));
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        if games.join("Player.requested").exists() && games.join("Renderer.requested").exists() {
+        if root.join("Player.requested").exists() && root.join("Renderer.requested").exists() {
             break;
         }
         assert!(
@@ -156,21 +163,12 @@ fn isolated_game_exit() {
     for child in &mut jobs.0[1..] {
         assert!(child.try_wait().unwrap().is_none());
     }
-    assert!(!games.join("ExcludedGame.requested").exists());
-    assert!(!desktop.join("Editor.requested").exists());
-    assert!(!games.join("qbittorrent.requested").exists());
+    assert!(!root.join("ExcludedApp.requested").exists());
+    assert!(!root.join("steam.requested").exists());
     drop(jobs);
-    for (folder, file) in [
-        (&games, "Player"),
-        (&games, "Renderer"),
-        (&games, "ExcludedGame"),
-        (&desktop, "Editor"),
-        (&games, "qbittorrent"),
-    ] {
-        let _ = fs::remove_file(folder.join(format!("{file}.exe")));
-        let _ = fs::remove_file(folder.join(format!("{file}.requested")));
+    for file in ["Player", "Renderer", "ExcludedApp", "steam"] {
+        let _ = fs::remove_file(root.join(format!("{file}.exe")));
+        let _ = fs::remove_file(root.join(format!("{file}.requested")));
     }
-    for folder in [&games, &desktop, &root] {
-        let _ = fs::remove_dir(folder);
-    }
+    let _ = fs::remove_dir(&root);
 }
